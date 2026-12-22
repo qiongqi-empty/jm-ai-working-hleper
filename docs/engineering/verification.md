@@ -16,7 +16,7 @@ python installer/build.py
 
 - Release 编译零警告零错误。39 项仓库检查和 17 项本地录屏检查通过。新增部分文本范围、重复结果、零宽符号、无法读取名称、两种尺寸的已引用行与未引用行混排。
 - 根据用户反馈重现「庄园海选草坪」剩余一项的情况。在本机内存中用原录屏末帧的已引用行和首帧的草坪行组合，验证图像定位不会漏掉该行。实际素材名读取与选择用测试替身核对。未在用户的登录会话执行。
-- GitHub Actions 新增 Windows 安装向导回归测试。检查欢迎页后能编辑路径、点安装前没有写入程序、选择含中文与空格的目录、启动主窗口及卸载。结果见对应版本的 [发布运行记录](https://github.com/qiongqi-empty/jm-ai-working-hleper/actions/workflows/release.yml)。
+- GitHub Actions 新增 Windows 安装向导回归测试。检查欢迎页后能编辑路径、点安装前没有写入程序、选择含中文与空格的目录、启动主窗口及卸载。[Windows 实测记录](https://github.com/qiongqi-empty/jm-ai-working-hleper/actions/runs/51009762426/job/157484046339) 中已通过上述检查，实际选择了 D 盘带中文、空格的目录。尚未验证已有安装的覆盖升级和换盘迁移。
 
 ## 0.1.0 验证记录
 
