@@ -22,8 +22,37 @@ var entry = new Entry(Library.BuiltIn(), "Ctrl+F7", true, false);
 var saved = JsonSerializer.Serialize(new[] { entry }, Workflow.Json);
 var restored = JsonSerializer.Deserialize<List<Entry>>(saved, Workflow.Json)!.Single();
 Check(restored.Enabled && restored.TriggerText == "Ctrl+F7" && restored.Definition.Id == "jimeng.reference", "persisted entry");
+var oldEntry = JsonSerializer.Serialize(new { entry.Definition, entry.Key, entry.Enabled, entry.Automatic }, Workflow.Json);
+var migrated = JsonSerializer.Deserialize<Entry>(oldEntry, Workflow.Json)!;
+Check(!migrated.Continuous && migrated.ToggleKey == "Ctrl+F9" && migrated.Key == entry.Key, "legacy settings preserve key, continuous off");
+Check(JsonSerializer.Deserialize<Entry>(JsonSerializer.Serialize(entry with { Continuous = true }, Workflow.Json),
+    Workflow.Json)!.Continuous, "continuous persists");
+var gate = new ContinuousGate();
+var observation = new Observation(10, "canvas", ["甲", "乙"], 0);
+Check(!gate.Observe(observation) && gate.Observe(observation) && !gate.Observe(observation), "two stable scans trigger once");
+var residual = observation with { Names = ["甲"] };
+gate.Pause();
+Check(!gate.Observe(residual) && !gate.Observe(residual), "focus bounce and remaining failures do not loop");
+var added = observation with { Names = ["甲", "甲"] };
+Check(!gate.Observe(added) && gate.Observe(added), "new identical occurrence on same page");
+var empty = observation with { Names = [] };
+Check(!gate.Observe(empty) && !gate.Observe(empty) && !gate.Observe(added) && gate.Observe(added), "clear rearms");
+var changed = added with { Url = "other" };
+Check(!gate.Observe(changed) && gate.Observe(changed), "different canvas");
+Check(entry.ToggleKey == "Ctrl+F9" && entry.IsReference, "built-in continuous shortcut");
+var unbound = entry with { Key = "", ToggleKey = "" };
+var noKeys = JsonSerializer.Deserialize<Entry>(JsonSerializer.Serialize(unbound, Workflow.Json), Workflow.Json)!;
+Check(noKeys.Key == "" && noKeys.ToggleKey == "" && noKeys.Badge == "无快捷键", "empty shortcuts persist");
+Check(Shortcuts.Valid("") && !Shortcuts.TryParse("", out _, out _), "empty shortcut registers nothing");
+Check(Shortcuts.TryParse("Ctrl+F9", out uint mods, out uint code) && mods == 2 && code == 120, "two-key toggle");
+Check(Shortcuts.TryParse("Ctrl+Shift+R", out mods, out code) && mods == 6 && code == 'R', "three-key run");
+Check(Shortcuts.Format(3, 49) == "Ctrl+Alt+1" && Shortcuts.Format(4, 113) == "Shift+F2", "capture modifier combinations");
+Check(!Shortcuts.Valid("Ctrl+Ctrl+K") && !Shortcuts.Valid("Alt+F4") && !Shortcuts.Valid("Ctrl+") &&
+    !Shortcuts.Valid("A") && !Shortcuts.Valid("Shift+A"), "reject reserved and accidental typing shortcuts");
 var source = File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "reference.json"));
 var workflow = Workflow.Parse(source);
+Check(Workflow.Parse(source.Replace("F9", "")).Hotkey == "", "import workflow without key");
+Check(Workflow.Parse(source.Replace("F9", "Alt+Shift+P")).Hotkey == "Alt+Shift+P", "import three-key workflow");
 var check = Workflow.Parse(File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "check.json")));
 Check(Workflow.Parse(JsonSerializer.Serialize(workflow, Workflow.Json)).Name == "自动引用素材", "settings round trip");
 Reject(source.Replace("\"flow\": \"reference\"", "\"flow\": \"main\""), "recursive call");
@@ -41,6 +70,11 @@ Check(!References.Parse("@a:aaa：@：@a\nb：@ 空格：@尾 ：", []).Any(), "
 Check(References.Unique("许曼妮", ["许曼妮-沙龙套裙", "许曼妮", "许曼妮慈善晚宴"]) == 1, "exact match after prefix");
 Check(References.Unique("A", ["a", "Ａ", "A "]) == -1, "ordinal match");
 Check(References.Unique("甲", ["甲", "甲"]) == -1, "duplicate menu names");
+Check(References.Unique("甲", ["甲_智能…", "甲_智能超清 4K", "甲"]) == 2, "prefer exact over 4K");
+Check(References.Unique("甲", ["甲_智能…", "甲_智能超清4k"]) == 1, "full suffix outranks inferred");
+Check(References.Unique("甲", ["甲_智能超清 4K", "甲_智能超清4k"]) == -1, "ambiguous exports");
+Check(References.Unique("甲", ["甲_智能...", "甲_智能超…"]) == -1, "ambiguous clipped rows");
+Check(References.Unique("甲", ["甲_智能修复…", "甲_智能超清 8K", "乙_智能...", "甲_智…", "甲_智能", "甲-智能…", "甲_智能超清4K片段"]) == -1, "no fuzzy suffix or base");
 Check(References.IsCanvas("https://jimeng.jianying.com/ai-tool/ai-canvas/project?enter_from=create_new") &&
       References.IsCanvas("jimeng.jianying.com/ai-tool/ai-canvas"), "canvas URL");
 Check(!new[] {"http://jimeng.jianying.com/ai-tool/ai-canvas", "https://jimeng.jianying.com.fake.com/ai-tool/ai-canvas/",
@@ -56,8 +90,13 @@ Check(logs.Count == 2 && report.Opened.Count == 0, "automatic read-only subflow"
 var canceled = new CancellationTokenSource();
 try { await new Runner(workflow, report, _ => canceled.Cancel(), canceled.Token).Run(); throw new Exception(); }
 catch (OperationCanceledException) { Check(report.Opened.Count == 0, "cancel before click"); }
-try { await new Runner(workflow, new FakeCanvas("未替换"), _ => { }, default).Run(); throw new Exception(); }
-catch (InvalidOperationException e) { Check(e.Message.Contains("未确认"), "verify after choose"); }
+var uncertainBatch = new FakeCanvas("甲", "未替换");
+var uncertainReport = await new Runner(workflow, uncertainBatch, _ => { }, default).Run();
+Check(uncertainReport.Contains("未确认") && uncertainReport.Contains("已引用 1 项") &&
+    uncertainBatch.Picked.SequenceEqual(["未替换", "甲"]), "unconfirmed click is not repeated or counted and next item runs");
+var stale = new FakeCanvas("新内容");
+try { await new Runner(workflow, stale, _ => { }, default, observation).Run(); throw new Exception(); }
+catch (OperationCanceledException) { Check(stale.Opened.Count == 0, "revalidate automatic observation before opening menu"); }
 
 // Drive the same polling loop as the desktop adapter without sleeping in tests.
 Candidate match = new("林知夏", new Point(207, 130));
@@ -96,6 +135,8 @@ Check(loading.Elapsed == 4000 && loading.Menu.Candidates.Length == 0 && loading.
 var partial = await Poll(_ => [similar]);
 Check(partial.Elapsed == 4000 && partial.Menu.Candidates.Length == 0 && partial.Menu.Reason!.Contains("同名"),
     "no early prefix match");
+var uncertainExport = await Poll(_ => [new Candidate(match.Name + "_智能…", match.Center), new Candidate("", similar.Center)]);
+Check(uncertainExport.Menu.Candidates.Length == 0, "unreadable long row could duplicate an export");
 var duplicate = await Poll(ms => ms < 120 ? [match] : [match, match with { Center = new(207, 182) }]);
 Check(duplicate.Elapsed == 4000 && duplicate.Menu.Candidates.Length == 0 && duplicate.Menu.Reason!.Contains("多个"),
     "reject transient match followed by duplicate");
@@ -126,12 +167,12 @@ Check((await MarkerResolver.Combine(resolved, [lawnMarker], _ => throw new Excep
     "do not duplicate targets read by both methods");
 Check((await MarkerResolver.Combine([], [lawnMarker], _ => Task.FromResult<string?>("上段尾帧"), workflow.Ignore)).Length == 0,
     "ignore exception in image fallback");
-try
-{
-    await MarkerResolver.Combine([], [lawnMarker], _ => Task.FromResult<string?>(null), []);
-    throw new Exception("unreadable marker treated as empty");
-}
-catch (InvalidOperationException ex) { Check(ex.Message.Contains("读清名称"), "unreadable marker is distinct from no match"); }
+var missed = new List<int>();
+var mixed = await MarkerResolver.Combine([new Target("周婶", new(140, 282))], [lawnMarker],
+    _ => Task.FromResult<string?>(null), [], missed.Add);
+Check(missed.SequenceEqual([1]) && mixed.Single().Name == "周婶", "report unreadable marker and preserve readable rows");
+Check(MarkerResolver.Local(lawnMarker, new(0, 0, 666, 350), _ => new Reading("庄园海选", .99)) == null,
+    "reject confidently truncated name by rendered width");
 var onlyLawn = new FakeCanvas(lawn);
 await new Runner(workflow, onlyLawn, _ => { }, default).Run();
 Check(onlyLawn.Picked.SequenceEqual([lawn]), "select only exact remaining lawn candidate");
@@ -167,6 +208,8 @@ foreach (int scale in new[] { 1, 2 })
     var marker = f.LeadingMarkers(f.Editor()).Single();
     Check(Math.Abs(marker.Caret.X - 415 * scale) <= 1 && Math.Abs(marker.Caret.Y - 600 * scale) <= 1,
         $"only the last unconverted marker is detected x{scale}");
+    Fill(942, 475, 3, 240, 255);
+    Check(f.LeadingMarkers(f.Editor()).Single() == marker, $"right-side recording overlay x{scale}");
     var point = new Point(415 * scale, 600 * scale);
     Check(f.Menu(point) == null, "no popup");
     Fill(240, 338, 240, 244, 38);
@@ -182,6 +225,32 @@ using (var compressed = File.OpenRead(Path.Combine(AppContext.BaseDirectory, "fi
 using (var stream = new System.IO.Compression.GZipStream(compressed, System.IO.Compression.CompressionMode.Decompress))
 using (var reader = new LocalOcr())
 {
+    foreach (int zoom in new[] { 80, 100, 120 })
+        foreach (string kind in new[] { "clip", "full", "other" })
+        {
+            using var input = File.OpenRead(Path.Combine(AppContext.BaseDirectory, "fixtures", $"{kind}{zoom}.gray.gz"));
+            using var unpack = new System.IO.Compression.GZipStream(input, System.IO.Compression.CompressionMode.Decompress);
+            var gray = new byte[400 * 200];
+            unpack.ReadExactly(gray);
+            var scene = new Frame(400, 200, gray);
+            var one = scene.Menu(new Point(160, zoom == 80 ? 104 : 130))!;
+            string name = kind == "full" ? "草坪" : "县城国营大饭店后院";
+            var labels = await PopupReader.Read(scene, one, name, r => reader.Read(scene, r), Unavailable, default);
+            Console.WriteLine(PopupSearch.Describe(labels));
+            long clock = 0;
+            var ready = await PopupSearch.Wait(name, () => Task.FromResult<Candidate[]?>(labels), default, () => clock,
+                (ms, _) => { clock += ms; return Task.CompletedTask; });
+            Check(ready.Candidates.Length == (kind == "other" ? 0 : 1), $"4K popup pixels to choice {kind} {zoom}%");
+            if (kind == "clip")
+            {
+                var clipped = await PopupReader.Read(scene, one, name, r => reader.Read(scene, r), Unavailable, default,
+                (_, _) => name + "_智能");
+                Check(References.Rank(name, clipped.Single().Name) == 1, $"visible dots survive clipped browser text {zoom}%");
+                var veto = await PopupReader.Read(scene, one, name, r => reader.Read(scene, r), Unavailable, default,
+                        (_, _) => name + "_智能修复");
+                Check(References.Rank(name, veto.Single().Name) == 0, $"full browser title rejects other suffix {zoom}%");
+            }
+        }
     var pixels = new byte[320 * 320];
     stream.ReadExactly(pixels);
     var image = new Frame(320, 320, pixels);
@@ -217,6 +286,18 @@ if (args.Length > 0)
             Check(markers.Count(m => m.Caret == new Point(557, 1053)) == (t == 16 ? 0 : 1), $"recording {t}s lawn pending vs chip");
             if (t == 0)
             {
+                foreach (double scale in new[] { .9, 1, 1.2, 1.25, 1.5 })
+                {
+                    var zoomed = Resize(frame, scale);
+                    var box = zoomed.Editor();
+                    var scaled = zoomed.LeadingMarkers(box).ToArray();
+                    Check(scaled.Length == 6, $"zoom {scale} locate all six");
+                    var names = scaled.Select(m => MarkerResolver.Local(m, box, pad => ocr.Read(zoomed, m.Label, pad))).ToArray();
+                    Console.WriteLine(string.Join(" / ", names));
+                    Check(names[0] == "上段尾帧" && names[1] == "许曼妮" && names[2] == "心腹佣人" &&
+                        names[3] == "林知夏" && names[5] == lawn && (names[4] == "周婶" || names[4] == null),
+                        $"zoom {scale} read names or defer difficult short label");
+                }
                 Check(markers.Length == 6, "recording six visible leading markers");
                 var withoutOthers = new Frame(1424, 1326, (byte[])frame.Gray.Clone());
                 var done = File.ReadAllBytes(Path.Combine(args[0], "test16.gray"));
@@ -254,6 +335,21 @@ if (args.Length > 0)
     }
 }
 Console.WriteLine($"{passed} tests passed.");
+
+static Frame Resize(Frame f, double factor)
+{
+    int w = (int)(f.Width * factor), h = (int)(f.Height * factor);
+    var pixels = new byte[w * h];
+    for (int y = 0; y < h; y++)
+        for (int x = 0; x < w; x++)
+        {
+            double u = x / factor, v = y / factor;
+            int l = Math.Min(f.Width - 2, (int)u), t = Math.Min(f.Height - 2, (int)v);
+            double Blend(int row) => f.Gray[row * f.Width + l] * (1 - (u - l)) + f.Gray[row * f.Width + l + 1] * (u - l);
+            pixels[y * w + x] = (byte)Math.Clamp(Blend(t) * (1 - (v - t)) + Blend(t + 1) * (v - t), 0, 255);
+        }
+    return new(w, h, pixels);
+}
 
 sealed class FakeCanvas(params string[] names) : ICanvas
 {

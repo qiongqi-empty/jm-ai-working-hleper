@@ -8,11 +8,12 @@ namespace Assistant;
 // Never take focus away from the browser. Show only after all clicks have stopped.
 internal sealed class Notice : Window
 {
-    private readonly DispatcherTimer timeout = new() { Interval = TimeSpan.FromSeconds(4) };
+    private readonly DispatcherTimer timeout = new();
 
-    public Notice(string message)
+    public Notice(string message, double seconds = 7)
     {
-        Width = 350;
+        timeout.Interval = TimeSpan.FromSeconds(seconds);
+        Width = 400;
         SizeToContent = SizeToContent.Height;
         ShowInTaskbar = false;
         ShowActivated = false;

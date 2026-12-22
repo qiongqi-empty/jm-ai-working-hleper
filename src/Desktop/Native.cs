@@ -20,12 +20,24 @@ internal static class Native
     [DllImport("user32")] internal static extern bool GetClientRect(nint h, out RECT rect);
     [DllImport("user32")] internal static extern bool ClientToScreen(nint h, ref Point point);
     [StructLayout(LayoutKind.Sequential)] internal struct RECT { public int Left, Top, Right, Bottom; }
+    [DllImport("user32")] internal static extern bool GetCursorPos(out Point point);
     [DllImport("user32")] internal static extern bool SetCursorPos(int x, int y);
     [DllImport("user32")] internal static extern void mouse_event(uint flags, int dx, int dy, uint data, nuint extra);
     [DllImport("user32")] internal static extern void keybd_event(byte key, byte scan, uint flags, nuint extra);
     [DllImport("user32")] internal static extern short GetAsyncKeyState(int key);
     [DllImport("user32")] internal static extern bool RegisterHotKey(nint h, int id, uint mods, uint key);
     [DllImport("user32")] internal static extern bool UnregisterHotKey(nint h, int id);
+
+    [StructLayout(LayoutKind.Sequential)] private struct LastInput { public uint Size, Time; }
+    [DllImport("user32")] private static extern bool GetLastInputInfo(ref LastInput info);
+
+    internal static uint? InputTime()
+    {
+        var info = new LastInput { Size = (uint)Marshal.SizeOf<LastInput>() };
+        return GetLastInputInfo(ref info) ? info.Time : null;
+    }
+
+    internal static bool Idle() => InputTime() is uint time && unchecked((uint)Environment.TickCount - time) >= 900;
 
     internal static Rectangle Bounds(nint handle)
     {
@@ -38,12 +50,8 @@ internal static class Native
 
     internal static bool Bind(nint h, int id, string key)
     {
-        if (!Shortcuts.Valid(key)) return false;
-        uint mods = 0x4000; // MOD_NOREPEAT
-        if (key.Contains("Ctrl")) mods |= 2;
-        if (key.Contains("Alt")) mods |= 1;
-        if (key.Contains("Shift")) mods |= 4;
-        return RegisterHotKey(h, id, mods, 0x6f + uint.Parse(key.Split('F')[^1]));
+        return Shortcuts.TryParse(key, out uint mods, out uint code) &&
+            RegisterHotKey(h, id, mods | 0x4000, code); // MOD_NOREPEAT
     }
 }
 
@@ -77,7 +85,7 @@ internal static class Browser
             {
                 if (--remaining < 0) yield break;
                 var type = e.Current.ControlType;
-                if (type == ControlType.Document) continue;
+                if (type == ControlType.Document) { yield return e; continue; }
                 yield return e;
                 if (type != ControlType.Button && type != ControlType.TabItem && type != ControlType.Edit)
                     queue.Enqueue(e);
@@ -85,29 +93,63 @@ internal static class Browser
         }
     }
 
-    internal static AutomationElement? Address(nint h)
+    private static bool JimengTitle(nint handle)
     {
+        var title = new StringBuilder(500);
+        Native.GetWindowText(handle, title, title.Capacity);
+        return title.ToString().Contains("即梦");
+    }
+
+    internal sealed record Page(AutomationElement Source, string Url, bool Document)
+    {
+        internal bool Valid(nint handle) =>
+            !Source.Current.IsOffscreen && (Document ? JimengTitle(handle) : !Source.Current.HasKeyboardFocus)
+            && ReadUrl(Source) == Url && References.IsCanvas(Url);
+    }
+
+    internal static Page? Current(nint h)
+    {
+        // F11 can hide the toolbar. Use only a top-level, visible browser
+        // document, never a text field or iframe belonging to page content.
+        var documents = new List<AutomationElement>();
         foreach (var e in Chrome(h))
         {
+            if (e.Current.ControlType == ControlType.Document)
+            {
+                if (!e.Current.IsOffscreen) documents.Add(e);
+                continue;
+            }
             if (e.Current.ControlType != ControlType.Edit || e.Current.IsOffscreen) continue;
             string label = e.Current.Name.ToLowerInvariant();
             string id = e.Current.AutomationId.ToLowerInvariant();
             if (!(label.Contains("地址") || label.Contains("address") || id.Contains("urlbar") || id.Contains("omnibox"))) continue;
-            if (References.IsCanvas(Url(e))) return e;
+            var url = ReadUrl(e);
+            return References.IsCanvas(url) && !e.Current.HasKeyboardFocus ? new(e, url, false) : null;
         }
-        return null;
+        if (!JimengTitle(h) || documents.Count != 1) return null;
+        string address = ReadUrl(documents[0]);
+        return References.IsCanvas(address) ? new(documents[0], address, true) : null;
     }
 
-    internal static string Url(AutomationElement e) =>
-        e.TryGetCurrentPattern(ValuePattern.Pattern, out var pattern) ? ((ValuePattern)pattern).Current.Value : "";
+    private static string ReadUrl(AutomationElement e)
+    {
+        if (e.TryGetCurrentPattern(ValuePattern.Pattern, out var pattern) &&
+            ((ValuePattern)pattern).Current.Value is { Length: > 0 } url) return url;
+        return "";
+    }
 
-    internal static (string Message, nint Active) Detect()
+    internal static (string Message, nint Active) Detect(bool foregroundOnly)
     {
         var h = Native.GetForegroundWindow();
+        if (Supported(h))
+        {
+            if (Current(h) != null) return ("已连接前台即梦画布", h);
+            if (JimengTitle(h)) return ("发现即梦，未确认画布网址。请退出全屏并点回输入框", 0);
+        }
+        if (foregroundOnly) return ("全自动待机 · 请将即梦画布切到前台", 0);
         var windows = new List<nint>();
         Native.EnumWindows((w, _) => { if (Supported(w)) windows.Add(w); return true; }, 0);
         if (windows.Count == 0) return ("请先用 Edge 或 Chrome 打开即梦 AI 画布", 0);
-        if (windows.Contains(h) && Address(h) != null) return ("已连接前台即梦画布", h);
         foreach (var w in windows)
         {
             var title = new StringBuilder(500);

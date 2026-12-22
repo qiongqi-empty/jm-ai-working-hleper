@@ -16,10 +16,10 @@
    <DockPanel>
     <Button x:Name="Stop" DockPanel.Dock="Right" Click="Cancel" Visibility="Collapsed" Background="#FFE7DF" Foreground="#A03A21" Content="停止运行" VerticalAlignment="Center"/>
     <StackPanel>
-     <StackPanel Orientation="Horizontal">
+     <DockPanel>
       <Ellipse x:Name="Lamp" Fill="#A7B3D5" Width="9" Height="9" Margin="0,0,10,0"/>
-      <TextBlock x:Name="Status" Foreground="White" FontSize="17" FontWeight="SemiBold" Text="工作流未启用"/>
-     </StackPanel>
+      <TextBlock x:Name="Status" TextWrapping="Wrap" MaxHeight="75" Foreground="White" FontSize="17" FontWeight="SemiBold" Text="工作流未启用"/>
+     </DockPanel>
      <TextBlock x:Name="Hint" Foreground="#C4CFEE" Margin="0,9,0,0" TextWrapping="Wrap" Text="打开下方开关，助手将自动查找即梦 AI 画布。"/>
     </StackPanel>
    </DockPanel>
@@ -36,9 +36,16 @@
        <DockPanel>
         <CheckBox IsChecked="{Binding Enabled, Mode=OneWay}" Style="{StaticResource Switch}" DockPanel.Dock="Right" Click="Toggle" VerticalAlignment="Center" Margin="15,0,0,0" ToolTip="启用或停用此工作流" AutomationProperties.Name="{Binding Definition.Name}"/>
         <Button DockPanel.Dock="Right" Click="Configure" VerticalAlignment="Center" Padding="10,8" Background="Transparent" Content="设置" Foreground="{StaticResource Accent}"/>
+        <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center" Loaded="ShowContinuous" Margin="6,0,8,0" ToolTip="前台即梦画布内容稳定后自动引用，可按快捷键停止">
+         <StackPanel VerticalAlignment="Center" Margin="0,0,8,0">
+          <TextBlock Text="全自动" HorizontalAlignment="Center" FontSize="13" FontWeight="SemiBold"/>
+          <TextBlock Text="{Binding ToggleHint}" HorizontalAlignment="Center" FontSize="11" Foreground="{StaticResource Muted}"/>
+         </StackPanel>
+         <CheckBox IsChecked="{Binding Continuous, Mode=OneWay}" Click="ToggleContinuous" Style="{StaticResource Switch}" AutomationProperties.Name="全自动引用素材"/>
+        </StackPanel>
         <Button DockPanel.Dock="Right" Click="Remove" VerticalAlignment="Center" Padding="10,8" Background="#FFF1ED" Content="移除" Foreground="#A54332" Loaded="ShowRemove"/>
         <Border DockPanel.Dock="Right" VerticalAlignment="Center" Padding="12,5" Background="#F6F7FB" CornerRadius="6" BorderBrush="#E1E5EF" BorderThickness="1" Margin="12,0">
-         <TextBlock Text="{Binding TriggerText}" FontSize="13" FontWeight="Medium"/>
+         <TextBlock Text="{Binding Badge}" FontSize="13" FontWeight="Medium"/>
         </Border>
         <Border Background="#EFEEFF" Width="46" Height="46" CornerRadius="12" Margin="0,0,14,0">
          <TextBlock FontSize="25" FontFamily="Segoe UI" FontWeight="SemiBold" HorizontalAlignment="Center" VerticalAlignment="Center" Foreground="{StaticResource Accent}">@</TextBlock>

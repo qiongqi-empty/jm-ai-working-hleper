@@ -72,12 +72,6 @@ public record Workflow(int Version, string Id, string Name, string Description,
     }
 }
 
-public static class Shortcuts
-{
-    public static bool Valid(string value) =>
-        Regex.IsMatch(value, @"\A(Ctrl\+)?(Alt\+)?(Shift\+)?F([1-9]|1[0-2])\z") && value != "Alt+F4";
-}
-
 public static class References
 {
     public static IEnumerable<(string Name, int Offset)> Parse(string text, string[] ignore)
@@ -90,14 +84,26 @@ public static class References
         }
     }
 
+    // Exact names outrank full 4K exports. Infer a clipped suffix only when
+    // the entire base, separator and at least 智能 survive the truncation.
+    public static int Rank(string name, string candidate)
+    {
+        if (candidate == name) return 3;
+        if (!candidate.StartsWith(name + "_智能", StringComparison.Ordinal)) return 0;
+        string suffix = candidate[name.Length..];
+        if (Regex.IsMatch(suffix, @"\A_智能超清 *4[kK]\z")) return 2;
+        return Regex.IsMatch(suffix, @"\A_智能(?:超(?:清(?: *4)?)?)?(?:…+|\.{3})\z") ? 1 : 0;
+    }
+
     public static int Unique(string name, IReadOnlyList<string> candidates)
     {
-        int result = -1;
+        int result = -1, best = 0;
         for (int i = 0; i < candidates.Count; i++)
         {
-            if (!string.Equals(candidates[i], name, StringComparison.Ordinal)) continue;
-            if (result != -1) return -1;
-            result = i;
+            int rank = Rank(name, candidates[i]);
+            if (rank == 0 || rank < best) continue;
+            result = rank == best ? -1 : i;
+            best = rank;
         }
         return result;
     }

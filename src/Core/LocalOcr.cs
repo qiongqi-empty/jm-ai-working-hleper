@@ -26,12 +26,12 @@ public sealed class LocalOcr : IDisposable
         alphabet = ["", .. session.ModelMetadata.CustomMetadataMap["character"].Split('\n'), " "];
     }
 
-    public Reading Read(Frame frame, Rectangle region)
+    public Reading Read(Frame frame, Rectangle region, int? padding = null)
     {
         var ink = frame.InkBounds(region);
         int top = ink.Top, bottom = ink.Bottom - 1, left = ink.Left, right = ink.Right - 1;
         if (ink.Height < 5 || ink.Width < 4) return new("", 0);
-        int pad = Math.Max(1, (bottom - top + 1) / 7);
+        int pad = padding ?? Math.Max(1, (bottom - top + 1) / 7);
         double factor = (double)Height / (bottom - top + 1 + 2 * pad);
         int width = (int)Math.Round((right - left + 1 + 2 * pad) * factor);
         if (width < 8 || width > 2048) return new("", 0);

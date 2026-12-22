@@ -1,5 +1,4 @@
 using System.Drawing;
-using System.Windows.Automation;
 using Assistant.Core;
 
 namespace Assistant;
@@ -8,8 +7,12 @@ internal sealed class JimengCanvas : ICanvas
 {
     private readonly nint handle;
     private readonly Rectangle window;
-    private readonly AutomationElement address;
-    private readonly string url;
+    private readonly Browser.Page page;
+    private readonly List<int> unreadable = [];
+    public IReadOnlyList<int> Unreadable => unreadable;
+    internal bool Clicked { get; private set; }
+    internal string Url => page.Url;
+    private uint? idleSince;
     private readonly CancellationToken token;
     private readonly Action<string> progress;
     private bool warned;
@@ -17,49 +20,91 @@ internal sealed class JimengCanvas : ICanvas
     private Popup? popup;
     private Point caret;
 
-    internal JimengCanvas(CancellationToken cancellation, Action<string> report)
+    internal JimengCanvas(CancellationToken cancellation, Action<string> report, bool monitor = false)
     {
         token = cancellation;
         progress = report;
         handle = Native.GetForegroundWindow();
-        if (!Browser.Supported(handle) || Browser.Address(handle) is not { } bar)
-            throw new InvalidOperationException("请切到即梦 AI 画布，保持地址栏可见后再试。");
+        if (!Browser.Supported(handle))
+            throw new InvalidOperationException("前台不是支持的浏览器。请切到 Edge 或 Chrome 的即梦画布。");
+        if (monitor)
+        {
+            idleSince = Native.InputTime();
+            if (!Native.Idle() || idleSince == null) throw new OperationCanceledException();
+        }
         window = Native.Bounds(handle);
-        address = bar;
-        url = Browser.Url(bar);
-        if (!References.IsCanvas(url)) throw new InvalidOperationException("当前页面不是即梦 AI 画布。");
+        page = Browser.Current(handle) ?? throw new InvalidOperationException(
+            "无法确认即梦画布网址。全屏时浏览器可能隐藏网址，请按 F11 退出全屏，点回提示词输入框。");
     }
 
     private void Guard()
     {
         token.ThrowIfCancellationRequested();
-        if (Native.GetForegroundWindow() != handle || Native.Bounds(handle) != window ||
-            address.Current.IsOffscreen || address.Current.HasKeyboardFocus || Browser.Url(address) != url)
-            throw new InvalidOperationException("窗口、地址栏或页面已变化，操作已停止。");
+        if (idleSince != null && Native.InputTime() != idleSince) throw new OperationCanceledException();
+        if (Native.GetForegroundWindow() != handle || Native.Bounds(handle) != window || !page.Valid(handle))
+            throw new InvalidOperationException("前台窗口、页面或位置已改变。请将即梦画布放回前台再试。");
     }
 
-    private void Click(Point target, Rectangle check)
+    private async Task Click(Point target, Rectangle check)
     {
         Guard();
         Point screen = new(target.X + window.X, target.Y + window.Y);
-        if (snapshot == null || !snapshot.Stable(Recognition.Capture(window), check) ||
-            Native.GetAncestor(Native.WindowFromPoint(screen), 2) != handle ||
-            new[] { 1, 2, 16, 17, 18 }.Any(k => Native.GetAsyncKeyState(k) < 0))
-            throw new InvalidOperationException("画面有变化、遮挡或按键未松开，已停止。");
+        for (int attempt = 0; ; attempt++)
+        {
+            Guard();
+            bool covered = Native.GetAncestor(Native.WindowFromPoint(screen), 2) != handle;
+            if (!covered && snapshot != null && snapshot.Stable(Recognition.Capture(window), check)) break;
+            if (attempt >= 4) throw new InvalidOperationException(covered
+                ? "点击位置被其他窗口遮挡，请移开录屏浮条或悬浮窗。"
+                : "点击位置连续多帧发生变化。请等页面停止滚动，检查录屏标记是否覆盖文字。");
+            await Task.Delay(100, token);
+        }
+        if (new[] { 1, 2, 16, 17, 18, 91, 92 }.Any(k => Native.GetAsyncKeyState(k) < 0))
+            throw new InvalidOperationException("检测到按键或鼠标仍按下，请松开后再试。");
         Guard();
         if (!Native.SetCursorPos(screen.X, screen.Y)) throw new InvalidOperationException("无法定位鼠标。");
         if (Native.GetForegroundWindow() != handle || Native.GetAncestor(Native.WindowFromPoint(screen), 2) != handle)
             throw new InvalidOperationException("目标不在前台。");
         token.ThrowIfCancellationRequested();
+        Clicked = true;
         Native.mouse_event(2, 0, 0, 0, 0);
         Native.mouse_event(4, 0, 0, 0, 0);
+        if (idleSince != null)
+        {
+            // Allow Windows to account for our injected input before arming
+            // the idle check for the next row.
+            await Task.Delay(60, token);
+            if (!Native.GetCursorPos(out var position) || position != screen) throw new OperationCanceledException();
+            idleSince = Native.InputTime() ?? throw new OperationCanceledException();
+        }
     }
 
     public async Task<Target[]> Scan(string[] ignore)
     {
-        Guard();
-        snapshot = Recognition.Capture(window);
-        return await Recognition.Targets(snapshot, window.Location, ignore);
+        for (int attempt = 0; ; attempt++)
+        {
+            Guard();
+            snapshot = Recognition.Capture(window);
+            unreadable.Clear();
+            try
+            {
+                var result = await Recognition.Targets(snapshot, window.Location, ignore, unreadable.Add, WarnOnce, token);
+                Guard();
+                return result;
+            }
+            catch (PanelUnavailableException) when (attempt < 2)
+            {
+                // Let transient overlays or a repaint clear before abandoning the batch.
+                await Task.Delay(150, token);
+            }
+        }
+    }
+
+    private void WarnOnce(string message)
+    {
+        if (warned) return;
+        warned = true;
+        progress(message);
     }
 
     public async Task<MenuResult> Open(Target item)
@@ -67,14 +112,8 @@ internal sealed class JimengCanvas : ICanvas
         caret = item.Caret;
         if (snapshot!.Menu(caret) != null) throw new InvalidOperationException("请先关闭已有的素材弹窗。");
         // Only check the text immediately left of the caret, avoiding its blink.
-        Click(caret, new(caret.X - 22, caret.Y - 6, 20, 12));
+        await Click(caret, new(caret.X - 22, caret.Y - 6, 20, 12));
         var before = snapshot;
-        void WarnOnce(string message)
-        {
-            if (warned) return;
-            warned = true;
-            progress(message);
-        }
         var result = await PopupSearch.Wait(item.Name, async () =>
         {
             Guard();
@@ -96,15 +135,22 @@ internal sealed class JimengCanvas : ICanvas
     {
         if (popup == null || !popup.Rows.Any(r => r.Contains(candidate.Center)))
             throw new InvalidOperationException("候选项不在素材列表中。");
-        var now = Recognition.Capture(window);
-        foreach (var r in popup.Rows)
-            if (!snapshot!.Stable(now, r))
-                throw new InvalidOperationException("候选列表已变化，请重试。");
-        Click(candidate.Center, popup.Rows.Single(r => r.Contains(candidate.Center)));
-        await Task.Delay(450, token);
-        Guard();
-        if (Recognition.Capture(window).Menu(caret) != null)
-            throw new InvalidOperationException("列表仍打开，未确认选择结果。");
+        for (int attempt = 0; ; attempt++)
+        {
+            Guard();
+            var now = Recognition.Capture(window);
+            if (popup.Rows.All(r => snapshot!.Stable(now, r))) break;
+            if (attempt == 4) throw new InvalidOperationException("候选列表持续变化，无法确认行号。请移开遮挡后重试。");
+            await Task.Delay(100, token);
+        }
+        await Click(candidate.Center, popup.Rows.Single(r => r.Contains(candidate.Center)));
+        for (int attempt = 0; ; attempt++)
+        {
+            await Task.Delay(attempt == 0 ? 350 : 150, token);
+            Guard();
+            if (Recognition.Capture(window).Menu(caret, requireInk: false) == null) break;
+            if (attempt == 10) throw new InvalidOperationException("点击后素材列表仍未关闭，请检查录屏浮层或手动关闭列表。");
+        }
         popup = null;
     }
 
@@ -117,6 +163,7 @@ internal sealed class JimengCanvas : ICanvas
         Native.keybd_event(0x1B, 0, 0, 0);
         Native.keybd_event(0x1B, 0, 2, 0);
         Thread.Sleep(220);
+        if (idleSince != null) idleSince = Native.InputTime() ?? throw new OperationCanceledException();
         Guard();
         if (Recognition.Capture(window).Menu(caret) != null)
             throw new InvalidOperationException("请手动关闭素材列表。");

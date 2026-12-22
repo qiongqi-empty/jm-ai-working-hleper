@@ -7,26 +7,41 @@ public record Candidate(string Name, Point Center, bool Uncertain = false);
 
 public interface ICanvas
 {
+    IReadOnlyList<int> Unreadable => [];
     Task<Target[]> Scan(string[] ignore);
     Task<MenuResult> Open(Target item);
     Task Choose(Candidate candidate);
     void Dismiss();
 }
 
-public sealed class Runner(Workflow workflow, ICanvas canvas, Action<string> progress, CancellationToken token)
+public sealed class Runner(Workflow workflow, ICanvas canvas, Action<string> progress, CancellationToken token, Observation? expected = null)
 {
+    public bool AllReplaced => targets.Length > 0 && targets.Length == successes && scanIssue == null;
     private int budget = 1500;
     private Target[] targets = [];
     private Target? current;
     private Candidate[] menu = [];
     private int successes, skipped, occurrence, freshCount;
     private bool selected;
+    private int unreadableBefore;
+    private string? scanIssue, lastIssue;
+
+    private void Skip(string reason)
+    {
+        lastIssue = $"「{current!.Name}」{reason}";
+        progress(lastIssue + "，跳过。");
+    }
 
     public async Task<string> Run()
     {
-        await Execute(workflow.Flows["main"]);
-        if (targets.Length == 0) return "未识别到标记。若有漏项，请将缩放调至 100% 并显示完整行。";
-        return $"发现 {targets.Length} 项，已引用 {successes} 项，跳过 {skipped} 项。";
+        try { await Execute(workflow.Flows["main"]); }
+        catch (InvalidOperationException ex) when (current != null)
+        {
+            throw new InvalidOperationException($"已引用 {successes}/{targets.Length} 项，在「{current.Name}」停止。{ex.Message}", ex);
+        }
+        if (targets.Length == 0) return scanIssue ?? "已找到提示词面板，当前可见区域没有待处理的 @名称：。请确认使用中文冒号并露出完整行。";
+        string summary = $"识别 {targets.Length} 项，已引用 {successes} 项，跳过 {skipped} 项。";
+        return summary + scanIssue + (lastIssue == null ? "" : lastIssue + "。");
     }
 
     private async Task Execute(Step[] steps)
@@ -52,7 +67,16 @@ public sealed class Runner(Workflow workflow, ICanvas canvas, Action<string> pro
                     break;
                 case "scan" when current == null:
                     targets = await canvas.Scan(workflow.Ignore);
+                    if (expected != null && (canvas.Unreadable.Count != expected.Unreadable ||
+                        !targets.Select(t => t.Name).SequenceEqual(expected.Names)))
+                        throw new OperationCanceledException();
                     progress($"本次扫描识别到 {targets.Length} 个待引用标记。");
+                    if (canvas.Unreadable.Count > 0)
+                    {
+                        string indices = string.Join("、", canvas.Unreadable.Take(6));
+                        scanIssue = $"有 {canvas.Unreadable.Count} 个 @ 名称未读清（行首标记从上往下第 {indices} 个）。浏览器文本和本地识别均未能确认完整名称，请检查遮挡或断行。";
+                        progress(scanIssue);
+                    }
                     if (targets.Length > 100) throw new InvalidOperationException("一次最多处理 100 个可见标记。");
                     break;
                 case "report":
@@ -76,35 +100,51 @@ public sealed class Runner(Workflow workflow, ICanvas canvas, Action<string> pro
                     var fresh = (await canvas.Scan(workflow.Ignore)).Where(t => t.Name == current.Name).ToArray();
                     if (fresh.Length <= occurrence)
                     {
-                        progress($"「{current.Name}」已移出可见区域，跳过。");
+                        await Task.Delay(180, token);
+                        fresh = (await canvas.Scan(workflow.Ignore)).Where(t => t.Name == current.Name).ToArray();
+                    }
+                    if (fresh.Length <= occurrence)
+                    {
+                        Skip("重新扫描两次仍无法定位，请检查滚动位置或录屏遮挡");
                         break;
                     }
                     current = fresh[occurrence];
                     freshCount = fresh.Length;
+                    unreadableBefore = canvas.Unreadable.Count;
                     progress($"正在匹配「{current.Name}」，等待候选加载（最多 {PopupSearch.TimeoutMs / 1000} 秒）。");
                     token.ThrowIfCancellationRequested();
                     var result = await canvas.Open(current);
                     menu = result.Candidates;
-                    if (menu.Length == 0) progress($"「{current.Name}」等待 {PopupSearch.TimeoutMs / 1000} 秒，{result.Reason}，跳过。");
+                    if (menu.Length == 0) Skip($"等待 {PopupSearch.TimeoutMs / 1000} 秒，{result.Reason}");
                     else progress($"「{current.Name}」{PopupSearch.Describe(menu)}");
                     break;
                 case "choose" when menu.Length > 0 && current != null:
-                    int index = References.Unique(current.Name, menu.Select(c => c.Name).ToList());
+                    int index = PopupSearch.Choice(current.Name, menu, out _);
                     token.ThrowIfCancellationRequested();
                     if (index == -1)
                     {
-                        progress($"「{current.Name}」没有唯一同名项，跳过。");
+                        Skip("没有唯一可确认的匹配项");
                         canvas.Dismiss();
                     }
                     else
                     {
+                        int rank = References.Rank(current.Name, menu[index].Name);
+                        if (rank == 1) progress($"按省略显示「{menu[index].Name}」推断为智能超清 4K，无法核实隐藏部分。");
                         await canvas.Choose(menu[index]);
-                        progress($"已点击第 {index + 1} 行「{current.Name}」，正在核对引用。");
-                        var remaining = await canvas.Scan(workflow.Ignore);
-                        if (remaining.Count(t => t.Name == current.Name) >= freshCount)
-                            throw new InvalidOperationException($"未确认「{current.Name}」已引用，已停止，请检查画布。");
-                        successes++;
-                        selected = true;
+                        progress($"已点击第 {index + 1} 行「{menu[index].Name}」，正在核对引用。");
+                        // Slow rendering may leave the old text visible after a
+                        // click. Re-read only, never submit the same click twice.
+                        for (int attempt = 0; attempt < 4; attempt++)
+                        {
+                            if (attempt > 0) await Task.Delay(250, token);
+                            var remaining = await canvas.Scan(workflow.Ignore);
+                            if (canvas.Unreadable.Count > unreadableBefore ||
+                                remaining.Count(t => t.Name == current.Name) != freshCount - 1) continue;
+                            successes++;
+                            selected = true;
+                            break;
+                        }
+                        if (!selected) Skip("已点击但未确认替换，请核对该行");
                     }
                     menu = [];
                     break;

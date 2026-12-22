@@ -18,6 +18,15 @@ public static class PopupSearch
         return $"候选 {rows.Length} 行，读出 {rows.Count(c => c.Name.Length != 0)} 行（{names}）。";
     }
 
+    public static int Choice(string name, Candidate[] rows, out bool uncertain)
+    {
+        int index = References.Unique(name, rows.Select(c => c.Name).ToArray());
+        // Width can exclude an exact match but not another 4K export.
+        uncertain = rows.Any(c => c.Uncertain) ||
+            (index >= 0 && rows[index].Name != name && rows.Any(c => c.Name.Length == 0));
+        return uncertain ? -1 : index;
+    }
+
     public static async Task<MenuResult> Wait(string name, Func<Task<Candidate[]?>> sample,
         CancellationToken token, Func<long>? milliseconds = null, Func<int, CancellationToken, Task>? delay = null)
     {
@@ -35,14 +44,13 @@ public static class PopupSearch
             Candidate? current = null;
             if (rows is { Length: > 0 })
             {
-                var matches = rows.Where(c => c.Name == name).ToArray();
-                bool uncertain = rows.Any(c => c.Uncertain);
-                if (matches.Length == 1 && !uncertain)
+                int index = Choice(name, rows, out bool uncertain);
+                if (index >= 0)
                 {
-                    current = matches[0];
+                    current = rows[index];
                     if (remaining <= 0 || previous == current) return new(rows);
                 }
-                reason = Describe(rows) + (matches.Length > 1 ? "列表中有多个同名候选" :
+                reason = Describe(rows) + (!uncertain && index < 0 && rows.Any(c => References.Rank(name, c.Name) > 0) ? "列表中有多个同名候选" :
                     uncertain ? "仍有未读清的候选，无法排除重名" : "未找到唯一同名项");
             }
             else if (rows != null) reason = "弹窗已出现，但候选名称仍未加载或无法读清";

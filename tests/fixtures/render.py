@@ -14,3 +14,14 @@ for i, label in enumerate(['林知夏卧室', '林知夏', '林知夏-订婚礼�
     draw.text((92,y), label, fill=245, font=font, anchor='lm')
 data = gzip.compress(image.tobytes(), mtime=0)
 Path(__file__).with_name('popup.gray.gz').write_bytes(data)
+
+# Names representative of the narrow, single-result popup at two zoom levels.
+for zoom in (80, 100, 120):
+    factor = zoom/100
+    for kind, label in [('clip','县城国营大饭店后院_智能…'), ('full','草坪_智能超清 4K'), ('other','县城国营大饭店后院-智能…')]:
+        image = Image.new('L', (400, 200), 12)
+        draw = ImageDraw.Draw(image)
+        draw.rounded_rectangle((20, 20, 19+round(240*factor), 19+round(88*factor)), 14, 38)
+        face = ImageFont.truetype('/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc', round(14*factor), index=2)
+        draw.text((20+round(52*factor),20+round(60*factor)), label, fill=245, font=face, anchor='lm')
+        Path(__file__).with_name(f'{kind}{zoom}.gray.gz').write_bytes(gzip.compress(image.tobytes(),mtime=0))
