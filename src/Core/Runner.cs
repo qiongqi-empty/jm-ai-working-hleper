@@ -8,7 +8,7 @@ public record Candidate(string Name, Point Center);
 public interface ICanvas
 {
     Task<Target[]> Scan(string[] ignore);
-    Task<Candidate[]> Open(Target item);
+    Task<MenuResult> Open(Target item);
     Task Choose(Candidate candidate);
     void Dismiss();
 }
@@ -52,6 +52,7 @@ public sealed class Runner(Workflow workflow, ICanvas canvas, Action<string> pro
                     break;
                 case "scan" when current == null:
                     targets = await canvas.Scan(workflow.Ignore);
+                    progress($"本次扫描识别到 {targets.Length} 个待引用标记。");
                     if (targets.Length > 100) throw new InvalidOperationException("一次最多处理 100 个可见标记。");
                     break;
                 case "report":
@@ -80,10 +81,12 @@ public sealed class Runner(Workflow workflow, ICanvas canvas, Action<string> pro
                     }
                     current = fresh[occurrence];
                     freshCount = fresh.Length;
-                    progress($"正在匹配「{current.Name}」");
+                    progress($"正在匹配「{current.Name}」，等待候选加载（最多 {PopupSearch.TimeoutMs / 1000} 秒）。");
                     token.ThrowIfCancellationRequested();
-                    menu = await canvas.Open(current);
-                    if (menu.Length == 0) progress("未找到可确认的素材弹窗。");
+                    var result = await canvas.Open(current);
+                    menu = result.Candidates;
+                    if (menu.Length == 0) progress($"「{current.Name}」等待 {PopupSearch.TimeoutMs / 1000} 秒，{result.Reason}，跳过。");
+                    else progress($"「{current.Name}」已读取 {menu.Length} 个候选。");
                     break;
                 case "choose" when menu.Length > 0 && current != null:
                     int index = References.Unique(current.Name, menu.Select(c => c.Name).ToList());

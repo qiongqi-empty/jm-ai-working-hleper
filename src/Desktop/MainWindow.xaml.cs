@@ -23,6 +23,8 @@ public partial class MainWindow : Window
     public MainWindow()
     {
         InitializeComponent();
+        string version = typeof(MainWindow).Assembly.GetName().Version!.ToString(3);
+        Title = $"AI工作助手 v{version}";
         SourceInitialized += (_, _) =>
         {
             handle = new WindowInteropHelper(this).Handle;
@@ -34,7 +36,7 @@ public partial class MainWindow : Window
                 Close();
                 return;
             }
-            Log("就绪。运行时请松开鼠标和键盘，再按一次快捷键可停止。");
+            Log($"v{version} 就绪。运行时请松开鼠标和键盘，再按一次快捷键可停止。");
             timer.Tick += (_, _) => Detect();
             timer.Start();
             Apply();

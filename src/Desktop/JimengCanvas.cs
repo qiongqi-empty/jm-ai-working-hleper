@@ -59,25 +59,47 @@ internal sealed class JimengCanvas : ICanvas
         return await Recognition.Targets(snapshot, window.Location, ignore);
     }
 
-    public async Task<Candidate[]> Open(Target item)
+    public async Task<MenuResult> Open(Target item)
     {
         caret = item.Caret;
         if (snapshot!.Menu(caret) != null) throw new InvalidOperationException("请先关闭已有的素材弹窗。");
         // Only check the text immediately left of the caret, avoiding its blink.
         Click(caret, new(caret.X - 22, caret.Y - 6, 20, 12));
-        for (int attempt = 0; attempt < 10; attempt++)
+        var before = snapshot;
+        string? readError = null;
+        var result = await PopupSearch.Wait(item.Name, async () =>
         {
-            await Task.Delay(attempt == 0 ? 320 : 125, token);
             Guard();
             var after = Recognition.Capture(window);
-            popup = after.Menu(caret);
-            if (popup == null || snapshot.Stable(after, popup.Bounds)) continue;
+            popup = after.Menu(caret, requireInk: false);
+            if (popup == null || before.Stable(after, popup.Bounds))
+            {
+                popup = null;
+                return null;
+            }
             snapshot = after;
-            var labels = await Recognition.Labels(after, popup, window.Location);
-            if (labels.Length == 0) Dismiss();
-            return labels;
-        }
-        throw new InvalidOperationException($"「{item.Name}」未出现可确认的素材列表，已停止，请检查画布。");
+            if (popup.Rows.Any(r => !after.HasInk(r))) return [];
+            try
+            {
+                var labels = await Recognition.Labels(after, popup, window.Location);
+                readError = null;
+                return labels;
+            }
+            catch (InvalidOperationException ex)
+            {
+                // An empty/loading row may have no accessibility name yet.
+                readError = ex.Message;
+                return [];
+            }
+            catch (Exception ex) when (ex is ElementNotAvailableException or
+                System.Runtime.InteropServices.COMException or NotSupportedException)
+            {
+                // Chromium can replace an accessibility node as results load.
+                return [];
+            }
+        }, token);
+        if (result.Candidates.Length == 0 && popup != null) Dismiss();
+        return result.Candidates.Length == 0 && readError != null ? result with { Reason = readError } : result;
     }
 
     public async Task Choose(Candidate candidate)
@@ -99,7 +121,7 @@ internal sealed class JimengCanvas : ICanvas
     public void Dismiss()
     {
         Guard();
-        if (popup == null || Recognition.Capture(window).Menu(caret)?.Bounds != popup.Bounds)
+        if (popup == null || Recognition.Capture(window).Menu(caret, requireInk: false)?.Bounds != popup.Bounds)
             throw new InvalidOperationException("素材列表已变化，已停止。");
         Guard();
         Native.keybd_event(0x1B, 0, 0, 0);

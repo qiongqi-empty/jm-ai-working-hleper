@@ -52,12 +52,66 @@ Check(canvas.Opened.SequenceEqual([4, 3, 2, 1, 0]), "reverse order");
 var report = new FakeCanvas("甲");
 var logs = new List<string>();
 await new Runner(check, report, logs.Add, default).Run();
-Check(logs.Count == 1 && report.Opened.Count == 0, "automatic read-only subflow");
+Check(logs.Count == 2 && report.Opened.Count == 0, "automatic read-only subflow");
 var canceled = new CancellationTokenSource();
 try { await new Runner(workflow, report, _ => canceled.Cancel(), canceled.Token).Run(); throw new Exception(); }
 catch (OperationCanceledException) { Check(report.Opened.Count == 0, "cancel before click"); }
 try { await new Runner(workflow, new FakeCanvas("未替换"), _ => { }, default).Run(); throw new Exception(); }
 catch (InvalidOperationException e) { Check(e.Message.Contains("未确认"), "verify after choose"); }
+
+// Drive the same polling loop as the desktop adapter without sleeping in tests.
+Candidate match = new("林知夏", new Point(207, 130));
+Candidate similar = new("林知夏卧室", new Point(207, 78));
+async Task<(MenuResult Menu, long Elapsed, int Reads)> Poll(Func<long, Candidate[]?> response)
+{
+    long now = 0;
+    int count = 0;
+    var menu = await PopupSearch.Wait(match.Name, () =>
+    {
+        count++;
+        return Task.FromResult(response(now));
+    }, default, () => now, (ms, _) => { now += ms; return Task.CompletedTask; });
+    return (menu, now, count);
+}
+
+var delayed = await Poll(ms => ms switch
+{
+    < 400 => null,               // no popup yet
+    < 1400 => [],                // loading
+    < 2100 => [similar],         // first part of search results
+    _ => [similar, match]
+});
+Check(delayed.Reads > 10 && delayed.Elapsed is >= 2100 and < 2600 &&
+    delayed.Menu.Candidates.SequenceEqual([similar, match]), "poll until exact match arrives after 2 seconds");
+var fast = await Poll(_ => [match]);
+Check(fast.Reads == 2 && fast.Elapsed < 500, "fast result does not wait four seconds");
+var late = await Poll(ms => ms < 3950 ? [] : [match]);
+Check(late.Elapsed == 4000 && late.Menu.Candidates.Single() == match, "one final check at four seconds");
+var absent = await Poll(_ => null);
+Check(absent.Elapsed == 4000 && absent.Menu.Candidates.Length == 0 && absent.Menu.Reason!.Contains("未检测"),
+    "missing menu waits four seconds");
+var loading = await Poll(_ => []);
+Check(loading.Elapsed == 4000 && loading.Menu.Candidates.Length == 0 && loading.Menu.Reason!.Contains("未加载"),
+    "empty menu is retried for four seconds");
+var partial = await Poll(_ => [similar]);
+Check(partial.Elapsed == 4000 && partial.Menu.Candidates.Length == 0 && partial.Menu.Reason!.Contains("同名"),
+    "no early prefix match");
+var duplicate = await Poll(ms => ms < 120 ? [match] : [match, match with { Center = new(207, 182) }]);
+Check(duplicate.Elapsed == 4000 && duplicate.Menu.Candidates.Length == 0 && duplicate.Menu.Reason!.Contains("多个"),
+    "reject transient match followed by duplicate");
+using var stop = new CancellationTokenSource();
+try
+{
+    await PopupSearch.Wait(match.Name, () => { stop.Cancel(); return Task.FromResult<Candidate[]?>([match]); }, stop.Token);
+    throw new Exception("cancel ignored");
+}
+catch (OperationCanceledException) { Check(true, "cancel while waiting for results"); }
+var skipThenMatch = new FakeCanvas("林知夏", "超时");
+var timeouts = new List<string>();
+var batch = await new Runner(workflow, skipThenMatch, timeouts.Add, default).Run();
+Check(skipThenMatch.Opened.SequenceEqual([1, 0]) && skipThenMatch.Picked.SequenceEqual(["林知夏"]) &&
+      timeouts.Any(t => t.Contains("等待 4 秒")) && batch.Contains("已引用 1 项，跳过 1 项"),
+      "timeout skips just one marker and continues without clicking it again");
 
 const string lawn = "庄园海选草坪";
 Check(MarkerResolver.FromLine("\u200B@庄园海选草坪\u200B：参考空间布局") == lawn,
@@ -120,6 +174,7 @@ foreach (int scale in new[] { 1, 2 })
     Check(f.Menu(point)?.Rows.Length == 4 && f.Menu(new(0, 0)) == null, $"popup x{scale}");
     var before = new Frame(width, height, (byte[])pixels.Clone());
     Fill(292, 391, 42, 14, 0);
+    Check(f.Menu(point, requireInk: false)?.Rows.Length == 4, $"loading popup is visible but not actionable x{scale}");
     Check(!f.Stable(before, new(292 * scale, 391 * scale, 20, 12)) && f.Menu(point) == null, "stale or unreadable row");
 }
 
@@ -172,17 +227,18 @@ sealed class FakeCanvas(params string[] names) : ICanvas
     private readonly List<string> pending = names.ToList();
     public Task<Target[]> Scan(string[] ignore) =>
         Task.FromResult(pending.Select((name, i) => new Target(name, new(i, generation))).ToArray());
-    public Task<Candidate[]> Open(Target item)
+    public Task<MenuResult> Open(Target item)
     {
         if (item.Caret.Y != generation) throw new Exception("stale point");
         Opened.Add(item.Caret.X);
+        if (item.Name == "超时") return Task.FromResult(new MenuResult([], "未检测到素材弹窗"));
         string[] options = item.Name switch
         {
             "重名" => ["重名", "重名"],
             "缺失" => ["缺失-后缀"],
             _ => [item.Name + "-后缀", item.Name]
         };
-        return Task.FromResult(options.Select((name, i) => new Candidate(name, new(i, 0))).ToArray());
+        return Task.FromResult(new MenuResult(options.Select((name, i) => new Candidate(name, new(i, 0))).ToArray()));
     }
     public Task Choose(Candidate item)
     {

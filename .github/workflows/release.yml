@@ -37,13 +37,15 @@ jobs:
           dotnet run --project tests -c Release
           python3 installer/build.py
           cd dist
-          7z t AIWorkAssistant-Setup-x64.exe
-          sha256sum AIWorkAssistant-Setup-x64.exe > SHA256SUMS.txt
+          set -- AIWorkAssistant-v*-Setup-x64.exe
+          test "$#" -eq 1
+          7z t "$1"
+          sha256sum "$1" > SHA256SUMS.txt
       - uses: actions/upload-artifact@v4
         with:
           name: windows-setup
           path: |
-            dist/AIWorkAssistant-Setup-x64.exe
+            dist/AIWorkAssistant-v*-Setup-x64.exe
             dist/SHA256SUMS.txt
           if-no-files-found: error
 
@@ -88,5 +90,5 @@ jobs:
           else
             gh release create "$tag" --verify-tag --draft --title "AI工作助手 $tag" --generate-notes
           fi
-          gh release upload "$tag" AIWorkAssistant-Setup-x64.exe SHA256SUMS.txt --clobber
+          gh release upload "$tag" AIWorkAssistant-v*-Setup-x64.exe SHA256SUMS.txt --clobber
           gh release edit "$tag" --draft=false

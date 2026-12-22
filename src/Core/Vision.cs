@@ -65,7 +65,7 @@ public sealed partial class Frame(int width, int height, byte[] gray)
         return Rectangle.FromLTRB(box.Left + pad, box.Top + pad, box.Right - pad, box.Bottom - box.Width * 7 / 100);
     }
 
-    public Popup? Menu(Point caret)
+    public Popup? Menu(Point caret, bool requireInk = true)
     {
         var nearby = new Rectangle(caret.X - 800, caret.Y - 1200, 1600, 2400);
         var menus = new List<Popup>();
@@ -94,7 +94,7 @@ public sealed partial class Frame(int width, int height, byte[] gray)
             var labels = Enumerable.Range(0, rows).Select(i => new Rectangle(
                 box.X + (int)(48 * s), box.Y + (int)((41 + 52 * i) * s),
                 (int)(184 * s), (int)(38 * s))).ToArray();
-            if (labels.All(r => box.Contains(r) && HasInk(r)))
+            if (labels.All(r => box.Contains(r) && (!requireInk || HasInk(r))))
                 menus.Add(new(box, labels));
         }
         return menus.Count == 1 ? menus[0] : null;
