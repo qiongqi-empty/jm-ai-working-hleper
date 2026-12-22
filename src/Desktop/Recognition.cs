@@ -178,31 +178,50 @@ internal static class Recognition
         return list.OrderBy(t => t.Caret.Y).ThenBy(t => t.Caret.X).ToArray();
     }
 
-    internal static async Task<Candidate[]> Labels(Frame frame, Popup popup, Point origin)
+    private static readonly Lazy<LocalOcr> Model = new(() => new LocalOcr());
+
+    internal static Task<Candidate[]> Labels(Frame frame, Popup popup, Point origin, string target,
+        Action<string> warning, CancellationToken token)
     {
-        var candidates = new List<Candidate>();
-        foreach (var row in popup.Rows)
+        Reading ReadLocal(Rectangle row)
         {
-            var point = new Point(row.Left + Math.Max(4, row.Width / 18), row.Top + row.Height / 2);
-            var element = AutomationElement.FromPoint(new System.Windows.Point(point.X + origin.X, point.Y + origin.Y));
-            string? text = null;
-            if (element.Current.ControlType == ControlType.Text)
+            try { return Model.Value.Read(frame, row); }
+            catch (Exception ex) when (ex is TypeInitializationException or DllNotFoundException or
+                Microsoft.ML.OnnxRuntime.OnnxRuntimeException or System.IO.IOException or BadImageFormatException)
             {
-                var bounds = element.Current.BoundingRectangle;
-                if (bounds.Width <= row.Width && bounds.Height <= row.Height)
-                    text = element.Current.Name;
+                warning($"内置识别模型不可用（{ex.GetType().Name}），请检查 x64 VC++ 运行库和模型文件。已改用浏览器文本和 Windows OCR。");
+                return new("", 0);
             }
-            if (string.IsNullOrEmpty(text))
-            {
-                var engine = Chinese() ?? throw new InvalidOperationException("请先安装 Windows 简体中文 OCR 以核对候选名称。");
-                var result = await Read(engine, frame, row, 3);
-                if (result.Lines.Count == 1)
-                    text = string.Concat(result.Lines[0].Words.Select(w => w.Text));
-            }
-            // An unreadable row could conceal a duplicate.
-            if (string.IsNullOrWhiteSpace(text) || text.Contains('…')) return [];
-            candidates.Add(new(MarkerResolver.Clean(text), point));
         }
-        return candidates.ToArray();
+
+        async Task<string?> Alternative(Rectangle row, Point point)
+        {
+            try
+            {
+                var element = AutomationElement.FromPoint(new System.Windows.Point(point.X + origin.X, point.Y + origin.Y));
+                var bounds = element.Current.BoundingRectangle;
+                if (element.Current.ControlType == ControlType.Text && bounds.Width <= row.Width && bounds.Height <= row.Height &&
+                    !string.IsNullOrWhiteSpace(element.Current.Name))
+                    return element.Current.Name;
+            }
+            catch (Exception ex) when (ex is ElementNotAvailableException or InvalidOperationException or COMException or NotSupportedException or ArgumentException)
+            {
+                // Only this row needs an alternative reader while the browser replaces nodes.
+            }
+            try
+            {
+                var engine = Chinese();
+                if (engine != null)
+                {
+                    var result = await Read(engine, frame, row, 3);
+                    if (result.Lines.Count == 1)
+                        return string.Concat(result.Lines[0].Words.Select(w => w.Text));
+                }
+            }
+            catch (Exception ex) when (ex is InvalidOperationException or COMException or NotSupportedException or ArgumentException) { }
+            return null;
+        }
+
+        return PopupReader.Read(frame, popup, target, ReadLocal, Alternative, token);
     }
 }

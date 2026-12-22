@@ -3,8 +3,9 @@ Unicode True
 !include "FileFunc.nsh"
 !include "LogicLib.nsh"
 !define UninstallKey "Software\Microsoft\Windows\CurrentVersion\Uninstall\AIWorkAssistant"
-Name "AI工作助手"
-OutFile "../dist/AIWorkAssistant-Setup-x64.exe"
+Name "AI工作助手 v${AppVersion}"
+Caption "AI工作助手 v${AppVersion} 安装向导"
+OutFile "../dist/AIWorkAssistant-v${AppVersion}-Setup-x64.exe"
 InstallDir "$LOCALAPPDATA\Programs\AIWorkAssistant"
 InstallDirRegKey HKCU "${UninstallKey}" "InstallLocation"
 RequestExecutionLevel user

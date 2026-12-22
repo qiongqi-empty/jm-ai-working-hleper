@@ -55,12 +55,14 @@ function Wait-ForResult([string]$Description, [scriptblock]$Check) {
 $parent = if (Test-Path 'D:\') { 'D:\' } else { $env:RUNNER_TEMP }
 $folder = Join-Path $parent "AI 助手测试 $([guid]::NewGuid())"
 $exe = Join-Path $folder 'AIWorkAssistant.exe'
-$setup = Start-Process -FilePath '.\dist\AIWorkAssistant-Setup-x64.exe' -PassThru
+$version = ([xml](Get-Content Directory.Build.props -Raw)).Project.PropertyGroup.Version
+$setup = Start-Process -FilePath ".\dist\AIWorkAssistant-v$version-Setup-x64.exe" -PassThru
 $next = Wait-ForResult 'welcome page' {
     $setup.Refresh()
     $h = [Wizard]::Control($setup.MainWindowHandle,1)
     if ($h -ne [IntPtr]::Zero) { $h }
 }
+if ($setup.MainWindowTitle -notlike "*v$version*") { throw 'Installer version missing.' }
 [Wizard]::Click($next)
 $edit = Wait-ForResult 'directory page before installation' {
     $h = [Wizard]::Control($setup.MainWindowHandle,1019)
@@ -86,9 +88,12 @@ $finish = Wait-ForResult 'finish button' {
 if (!$setup.WaitForExit(30000) -or $setup.ExitCode -ne 0) { throw 'Installer did not finish.' }
 $app = Wait-ForResult 'launch from the custom folder' {
     Get-Process AIWorkAssistant -ErrorAction SilentlyContinue |
-        Where-Object { $_.Path -eq $exe -and $_.MainWindowTitle -like '*AI工作助手*' } |
+        Where-Object { $_.Path -eq $exe -and $_.MainWindowTitle -like "*AI工作助手*v$version*" } |
         Select-Object -First 1
 }
 if (!$app.CloseMainWindow() -or !$app.WaitForExit(20000)) { throw 'App did not close.' }
+$env:AssistantHome = $folder
+dotnet run --project installer/PopupTest -c Release
+if ($LASTEXITCODE -ne 0) { throw 'Installed model or popup selection check failed.' }
 Start-Process -FilePath (Join-Path $folder 'Uninstall.exe') -ArgumentList '/S' -Wait
 $null = Wait-ForResult 'uninstall' { !(Test-Path $exe) -and !(Test-Path $registry) }

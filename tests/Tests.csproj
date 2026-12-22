@@ -6,6 +6,7 @@
   <ItemGroup>
     <Compile Include="../src/Desktop/Library.cs" Link="Library.cs" />
     <EmbeddedResource Include="../examples/reference.json" LogicalName="reference.json" />
+    <None Update="fixtures/popup.gray.gz" CopyToOutputDirectory="PreserveNewest" />
     <ProjectReference Include="../src/Core/Core.csproj" />
     <None Include="../examples/*.json" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>

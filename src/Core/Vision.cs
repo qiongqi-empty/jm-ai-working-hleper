@@ -65,7 +65,7 @@ public sealed partial class Frame(int width, int height, byte[] gray)
         return Rectangle.FromLTRB(box.Left + pad, box.Top + pad, box.Right - pad, box.Bottom - box.Width * 7 / 100);
     }
 
-    public Popup? Menu(Point caret)
+    public Popup? Menu(Point caret, bool requireInk = true)
     {
         var nearby = new Rectangle(caret.X - 800, caret.Y - 1200, 1600, 2400);
         var menus = new List<Popup>();
@@ -94,7 +94,7 @@ public sealed partial class Frame(int width, int height, byte[] gray)
             var labels = Enumerable.Range(0, rows).Select(i => new Rectangle(
                 box.X + (int)(48 * s), box.Y + (int)((41 + 52 * i) * s),
                 (int)(184 * s), (int)(38 * s))).ToArray();
-            if (labels.All(r => box.Contains(r) && HasInk(r)))
+            if (labels.All(r => box.Contains(r) && (!requireInk || HasInk(r))))
                 menus.Add(new(box, labels));
         }
         return menus.Count == 1 ? menus[0] : null;
@@ -131,6 +131,20 @@ public sealed partial class Frame(int width, int height, byte[] gray)
             return new Point(x - Math.Max(1, h / 7), estimate.Y);
         }
         return null;
+    }
+
+    public Rectangle InkBounds(Rectangle region)
+    {
+        if (!Area.Contains(region)) return Rectangle.Empty;
+        int top = region.Bottom, bottom = region.Top, left = region.Right, right = region.Left;
+        for (int y = region.Top; y < region.Bottom; y++)
+            for (int x = region.Left; x < region.Right; x++)
+            {
+                if (gray[y * width + x] < 125) continue;
+                left = Math.Min(left, x); right = Math.Max(right, x + 1);
+                top = Math.Min(top, y); bottom = Math.Max(bottom, y + 1);
+            }
+        return left >= right ? Rectangle.Empty : Rectangle.FromLTRB(left, top, right, bottom);
     }
 
     public bool HasInk(Rectangle region, int minimum = 5)

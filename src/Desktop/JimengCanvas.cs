@@ -11,13 +11,16 @@ internal sealed class JimengCanvas : ICanvas
     private readonly AutomationElement address;
     private readonly string url;
     private readonly CancellationToken token;
+    private readonly Action<string> progress;
+    private bool warned;
     private Frame? snapshot;
     private Popup? popup;
     private Point caret;
 
-    internal JimengCanvas(CancellationToken cancellation)
+    internal JimengCanvas(CancellationToken cancellation, Action<string> report)
     {
         token = cancellation;
+        progress = report;
         handle = Native.GetForegroundWindow();
         if (!Browser.Supported(handle) || Browser.Address(handle) is not { } bar)
             throw new InvalidOperationException("请切到即梦 AI 画布，保持地址栏可见后再试。");
@@ -59,25 +62,34 @@ internal sealed class JimengCanvas : ICanvas
         return await Recognition.Targets(snapshot, window.Location, ignore);
     }
 
-    public async Task<Candidate[]> Open(Target item)
+    public async Task<MenuResult> Open(Target item)
     {
         caret = item.Caret;
         if (snapshot!.Menu(caret) != null) throw new InvalidOperationException("请先关闭已有的素材弹窗。");
         // Only check the text immediately left of the caret, avoiding its blink.
         Click(caret, new(caret.X - 22, caret.Y - 6, 20, 12));
-        for (int attempt = 0; attempt < 10; attempt++)
+        var before = snapshot;
+        void WarnOnce(string message)
         {
-            await Task.Delay(attempt == 0 ? 320 : 125, token);
+            if (warned) return;
+            warned = true;
+            progress(message);
+        }
+        var result = await PopupSearch.Wait(item.Name, async () =>
+        {
             Guard();
             var after = Recognition.Capture(window);
-            popup = after.Menu(caret);
-            if (popup == null || snapshot.Stable(after, popup.Bounds)) continue;
+            popup = after.Menu(caret, requireInk: false);
+            if (popup == null || before.Stable(after, popup.Bounds))
+            {
+                popup = null;
+                return null;
+            }
             snapshot = after;
-            var labels = await Recognition.Labels(after, popup, window.Location);
-            if (labels.Length == 0) Dismiss();
-            return labels;
-        }
-        throw new InvalidOperationException($"「{item.Name}」未出现可确认的素材列表，已停止，请检查画布。");
+            return await Recognition.Labels(after, popup, window.Location, item.Name, WarnOnce, token);
+        }, token);
+        if (result.Candidates.Length == 0 && popup != null) Dismiss();
+        return result;
     }
 
     public async Task Choose(Candidate candidate)
@@ -99,7 +111,7 @@ internal sealed class JimengCanvas : ICanvas
     public void Dismiss()
     {
         Guard();
-        if (popup == null || Recognition.Capture(window).Menu(caret)?.Bounds != popup.Bounds)
+        if (popup == null || Recognition.Capture(window).Menu(caret, requireInk: false)?.Bounds != popup.Bounds)
             throw new InvalidOperationException("素材列表已变化，已停止。");
         Guard();
         Native.keybd_event(0x1B, 0, 0, 0);
