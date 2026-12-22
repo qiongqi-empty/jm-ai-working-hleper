@@ -5,7 +5,7 @@ namespace Assistant.Core;
 // All geometry uses physical pixels relative to the captured browser client.
 public sealed record Popup(Rectangle Bounds, Rectangle[] Rows);
 
-public sealed class Frame(int width, int height, byte[] gray)
+public sealed partial class Frame(int width, int height, byte[] gray)
 {
     public int Width => width;
     public int Height => height;

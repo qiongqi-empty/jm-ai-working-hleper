@@ -1,6 +1,10 @@
 name: Windows installer
 on:
   push:
+    branches: ['**']
+    paths:
+      - 'installer/**'
+      - '.github/workflows/release.yml'
     tags:
       - 'v*.*.*'
 
@@ -19,6 +23,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Check tag against app version
+        if: startsWith(github.ref, 'refs/tags/')
         run: |
           version=$(python3 -c "import xml.etree.ElementTree as ET; print(ET.parse('Directory.Build.props').findtext('.//Version'))")
           [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ && "$GITHUB_REF_NAME" == "v$version" ]]
@@ -42,9 +47,28 @@ jobs:
             dist/SHA256SUMS.txt
           if-no-files-found: error
 
-  publish:
-    runs-on: ubuntu-24.04
+  install:
     needs: package
+    runs-on: windows-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: windows-setup
+          path: dist
+      - name: Test interactive setup, launch and removal
+        shell: pwsh
+        env:
+          RUNNER_ENVIRONMENT: ${{ runner.environment }}
+        run: ./installer/smoke.ps1
+
+  publish:
+    if: startsWith(github.ref, 'refs/tags/')
+    runs-on: ubuntu-24.04
+    needs: install
     permissions:
       contents: write
     steps:
