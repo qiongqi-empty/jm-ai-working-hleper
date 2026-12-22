@@ -18,7 +18,7 @@ public sealed partial class Frame(int width, int height, byte[] gray)
 
     // Connected components on a half-resolution grid. Sampling alternate pixels
     // keeps the scratch buffers small even on a 4K display.
-    private IEnumerable<Rectangle> Components(int low, int high, Rectangle clip)
+    private IEnumerable<Rectangle> Components(int low, int high, Rectangle clip, Frame? before = null, int minimumChange = 0)
     {
         var roi = Rectangle.Intersect(Area, clip);
         int w = roi.Width / 2, h = roi.Height / 2;
@@ -26,8 +26,10 @@ public sealed partial class Frame(int width, int height, byte[] gray)
         for (int y = 0; y < h; y++)
             for (int x = 0; x < w; x++)
             {
-                int v = gray[(roi.Y + y * 2) * width + roi.X + x * 2];
-                mask[y * w + x] = v >= low && v <= high;
+                int offset = (roi.Y + y * 2) * width + roi.X + x * 2;
+                int v = gray[offset];
+                mask[y * w + x] = v >= low && v <= high &&
+                    (before == null || Math.Abs(v - before.Gray[offset]) >= minimumChange);
             }
         var queue = new Queue<int>();
         for (int i = 0; i < mask.Length; i++)
@@ -69,11 +71,72 @@ public sealed partial class Frame(int width, int height, byte[] gray)
         return Rectangle.FromLTRB(box.Left + pad, box.Top + pad, box.Right - pad, box.Bottom - box.Width * 7 / 100);
     }
 
-    public Popup? Menu(Point caret, bool requireInk = true)
+    public Popup? Menu(Point caret, bool requireInk = true) =>
+        Menus(caret, requireInk, null).Take(2).ToArray() is [var popup] ? popup : null;
+
+    // A gray canvas connector can join a popup to an unrelated panel in
+    // the threshold mask. Remove unchanged pixels BEFORE finding components.
+    // Only use the unfiltered mask if the popup shares its background color
+    // with part of the canvas and the difference mask could not isolate it.
+    public Popup? OpenedMenu(Point caret, Frame before, int editorWidth, out string? issue)
+    {
+        issue = null;
+        if (before.Area != Area || editorWidth <= 0) return null;
+        // Ignore static surroundings first, then small focus/hover changes.
+        // Finally allow a solid background shared with the pre-click frame.
+        foreach (int threshold in new[] { 1, 7, 0 })
+        {
+            Popup? found = null;
+            foreach (var menu in Menus(caret, false, threshold == 0 ? null : before, threshold))
+            {
+                var box = menu.Bounds;
+                if (Math.Abs(box.Width - editorWidth * (240.0 / 666)) > box.Width * .10 ||
+                    !NewHeader(before, box))
+                {
+                    issue = $"附近的 {box.Width}×{box.Height} 区域与素材弹窗的宽度或标题不符，请移开遮挡";
+                    continue;
+                }
+                if (found != null)
+                {
+                    issue = "检测到多个可能的素材弹窗，无法确认点击位置";
+                    return null;
+                }
+                found = menu;
+            }
+            if (found != null)
+            {
+                issue = null;
+                return found;
+            }
+        }
+        return null;
+    }
+
+    private bool NewHeader(Frame before, Rectangle box)
+    {
+        // The dim "输入 @ 引用素材" caption occupies the left half of
+        // the 36 px heading. The right half stays dark, even on hover.
+        double scale = box.Width / 240.0;
+        int dark = 0, count = 0, caption = 0, changed = 0;
+        for (int y = (int)(5 * scale); y < (int)(34 * scale); y++)
+            for (int x = (int)(9 * scale); x < (int)(230 * scale); x++)
+            {
+                int i = (box.Y + y) * width + box.X + x;
+                byte value = gray[i];
+                count++;
+                if (value is >= 33 and <= 68) dark++;
+                if (x < 130 * scale && value is >= 75 and <= 170 &&
+                    Math.Abs(value - before.Gray[i]) >= 12) caption++;
+                if (Math.Abs(value - before.Gray[i]) >= 4) changed++;
+            }
+        return dark > count * .70 && caption >= Math.Max(5, 18 * scale * scale) &&
+            changed > count * .12;
+    }
+
+    private IEnumerable<Popup> Menus(Point caret, bool requireInk, Frame? before, int threshold = 0)
     {
         var nearby = new Rectangle(caret.X - 800, caret.Y - 1200, 1600, 2400);
-        var menus = new List<Popup>();
-        foreach (var blob in Components(35, 68, nearby))
+        foreach (var blob in Components(35, 68, nearby, before, threshold))
         {
             // In the captured UI the menu is 240 CSS px wide, with a 36 px
             // heading and 52 px per result. Infer scale from the measured width.
@@ -99,9 +162,8 @@ public sealed partial class Frame(int width, int height, byte[] gray)
                 box.X + (int)(48 * s), box.Y + (int)((41 + 52 * i) * s),
                 (int)(184 * s), (int)(38 * s))).ToArray();
             if (labels.All(r => box.Contains(r) && (!requireInk || HasInk(r))))
-                menus.Add(new(box, labels));
+                yield return new(box, labels);
         }
-        return menus.Count == 1 ? menus[0] : null;
     }
 
     // OCR boxes enclose ink, not character cells. Look for the colon's
