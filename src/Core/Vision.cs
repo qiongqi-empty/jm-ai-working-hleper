@@ -2,6 +2,10 @@ using System.Drawing;
 
 namespace Assistant.Core;
 
+public sealed class PanelUnavailableException(int count) : InvalidOperationException(count == 0
+    ? "未定位到提示词面板，请展开深色输入框，移开录屏浮条等遮挡。"
+    : $"检测到 {count} 个可能的提示词面板，请只保留一个展开的输入框。");
+
 // All geometry uses physical pixels relative to the captured browser client.
 public sealed record Popup(Rectangle Bounds, Rectangle[] Rows);
 
@@ -58,7 +62,7 @@ public sealed partial class Frame(int width, int height, byte[] gray)
                         p.Width < p.Height * 6 && p.Top > 0 && p.Bottom < height)
             .ToList();
         if (panels.Count != 1)
-            throw new InvalidOperationException("无法唯一定位提示词面板，请展开即梦深色画布中的输入框，移开遮挡后重试。");
+            throw new PanelUnavailableException(panels.Count);
         var box = panels[0];
         // Exclude the bottom action strip, including the submit button.
         int pad = Math.Max(4, box.Width / 80);

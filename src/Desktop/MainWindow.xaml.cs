@@ -12,13 +12,15 @@ namespace Assistant;
 public partial class MainWindow : Window
 {
     private readonly DispatcherTimer timer = new() { Interval = TimeSpan.FromSeconds(3) };
-    private readonly Dictionary<int, Entry> keys = [];
+    private readonly Dictionary<int, (Entry Entry, bool Toggle)> keys = [];
     private List<Entry> entries = [];
     private nint handle, active;
     private bool managing, detecting, dialog;
     private CancellationTokenSource? running;
     private int generation;
     private Notice? notice;
+    private ContinuousGate gate = new();
+    private string? watchIssue;
 
     public MainWindow()
     {
@@ -41,7 +43,7 @@ public partial class MainWindow : Window
             timer.Start();
             Apply();
         };
-        Closed += (_, _) => { notice?.Close(); timer.Stop(); running?.Cancel(); Unbind(); };
+        Closed += (_, _) => { generation++; notice?.Close(); timer.Stop(); running?.Cancel(); Unbind(); };
     }
 
     private void Log(string message)
@@ -65,22 +67,33 @@ public partial class MainWindow : Window
         Manage.Content = managing ? "完成管理" : "管理工作流";
     }
 
-    private void Apply()
+    private void BindKeys()
     {
-        generation++;
-        active = 0;
         Unbind();
+        // Register run shortcuts first so a new default toggle cannot take
+        // over a pre-existing workflow binding on upgrade.
         for (int i = 0; i < entries.Count; i++)
         {
             var entry = entries[i];
-            if (!entry.Enabled || entry.Automatic) continue;
-            if (Native.Bind(handle, i + 1, entry.Key)) keys[i + 1] = entry;
-            else
-            {
-                entries[i] = entry with { Enabled = false };
-                Log($"{entry.Key} 已被占用，「{entry.Definition.Name}」未启用，请在设置中换键。");
-            }
+            if (!entry.Enabled || entry.Automatic || entry.Key == "") continue;
+            if (Native.Bind(handle, i + 1, entry.Key)) keys[i + 1] = (entry, false);
+            else Log($"{entry.Key} 已被占用，「{entry.Definition.Name}」运行键未绑定，请在设置中换键。");
         }
+        var reference = entries.SingleOrDefault(e => e.IsReference && e.Enabled);
+        if (reference == null || reference.ToggleKey == "") return;
+        int toggleId = entries.Count + 1;
+        if (Native.Bind(handle, toggleId, reference.ToggleKey)) keys[toggleId] = (reference, true);
+        else Log($"{reference.ToggleKey} 已被占用，全自动开关键未绑定。仍可使用主页开关。");
+    }
+
+    private void Apply()
+    {
+        generation++;
+        gate = new();
+        watchIssue = null;
+        timer.Interval = TimeSpan.FromSeconds(entries.Any(e => e.Continuous && e.Enabled) ? 1.5 : 3);
+        active = 0;
+        BindKeys();
         Render();
         try { Library.Save(entries); }
         catch (Exception ex) { Log($"设置未能保存到磁盘。{ex.Message}"); }
@@ -97,7 +110,8 @@ public partial class MainWindow : Window
         int revision = generation;
         try
         {
-            var result = await Task.Run(Browser.Detect);
+            var watch = entries.SingleOrDefault(e => e.Enabled && e.Continuous);
+            var result = await Task.Run(() => Browser.Detect(watch != null));
             if (revision != generation || running != null || dialog) return;
             Status.Text = result.Message;
             Lamp.Fill = result.Active == 0 ? Brushes.Goldenrod : Brushes.MediumSpringGreen;
@@ -110,51 +124,104 @@ public partial class MainWindow : Window
                 {
                     if (revision != generation || Native.GetForegroundWindow() != active || !await Start(entry)) break;
                 }
+            if (watch == null || revision != generation || running != null || dialog) return;
+            if (active == 0 || !Native.Idle() || notice?.IsVisible == true)
+            {
+                gate.Pause();
+                if (active == 0 && result.Message.Contains("未确认")) WatchIssue(result.Message);
+                return;
+            }
+            var foreground = active;
+            var observation = await Task.Run(async () =>
+            {
+                if (Native.GetForegroundWindow() != foreground) throw new OperationCanceledException();
+                using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+                var canvas = new JimengCanvas(timeout.Token, _ => { }, true);
+                var targets = await canvas.Scan(watch.Definition.Ignore);
+                return new Observation(foreground, canvas.Url, targets.Select(t => t.Name).ToArray(), canvas.Unreadable.Count);
+            });
+            if (revision != generation || running != null || dialog || Native.GetForegroundWindow() != foreground) return;
+            watchIssue = null;
+            if (gate.Observe(observation)) await Start(watch, observation);
         }
-        catch (Exception) { Status.Text = "暂时无法读取浏览器，请检查画布和地址栏"; }
+        catch (OperationCanceledException) { gate.Pause(); }
+        catch (Exception ex)
+        {
+            gate.Pause();
+            if (revision == generation && running == null)
+                WatchIssue(ex is InvalidOperationException ? ex.Message : $"读取浏览器失败（{ex.GetType().Name}），正在重试。");
+        }
         finally { detecting = false; }
+    }
+
+    private void WatchIssue(string message)
+    {
+        Status.Text = message;
+        Lamp.Fill = Brushes.Goldenrod;
+        if (message != watchIssue)
+        {
+            Log(message);
+            if (message.Contains("未确认画布网址")) Notify(message);
+        }
+        watchIssue = message;
     }
 
     private nint KeyMessage(nint hwnd, int msg, nint wParam, nint lParam, ref bool handled)
     {
-        if (msg == 0x312 && keys.TryGetValue((int)wParam, out var entry))
+        if (msg == 0x312 && keys.TryGetValue((int)wParam, out var binding))
         {
             handled = true;
-            if (running != null) running.Cancel();
-            else if (!dialog) _ = Start(entry);
+            if (dialog) return 0;
+            if (binding.Toggle) SetContinuous(binding.Entry, true);
+            else if (running != null) running.Cancel();
+            else _ = Start(binding.Entry);
         }
         return 0;
     }
 
-    private async Task<bool> Start(Entry entry)
+    private async Task<bool> Start(Entry entry, Observation? expected = null)
     {
         if (running != null) return false;
+        if (expected == null && !entry.Automatic) generation++;
+        gate.Pause();
         notice?.Close();
         using var source = new CancellationTokenSource(TimeSpan.FromMinutes(3));
         running = source;
         Status.Text = $"正在运行 · {entry.Definition.Name}";
-        Hint.Text = "请勿移动鼠标。切换窗口或再次按快捷键可中止操作。";
+        Hint.Text = "请勿移动鼠标。切换窗口或按「停止运行」可中止操作。";
         Stop.Visibility = Visibility.Visible;
         ImportButton.IsEnabled = Manage.IsEnabled = false;
         Log(Status.Text);
+        JimengCanvas? started = null;
         try
         {
             var original = Native.GetForegroundWindow();
-            string message = await Task.Run(async () =>
+            var (message, complete) = await Task.Run(async () =>
             {
-                for (int i = 0; i < 20 && new[] { 16, 17, 18 }.Any(k => Native.GetAsyncKeyState(k) < 0); i++)
+                for (int i = 0; i < 20 && new[] { 16, 17, 18, 91, 92 }.Any(k => Native.GetAsyncKeyState(k) < 0); i++)
                     await Task.Delay(50, source.Token);
                 if (Native.GetForegroundWindow() != original) throw new OperationCanceledException();
                 void Report(string msg) => Dispatcher.BeginInvoke(() => Log(msg));
-                return await new Runner(entry.Definition, new JimengCanvas(source.Token, Report),
-                    Report, source.Token).Run();
+                var canvas = started = new JimengCanvas(source.Token, Report, expected != null);
+                if (expected != null && (expected.Window != original || expected.Url != canvas.Url))
+                    throw new OperationCanceledException();
+                var runner = new Runner(entry.Definition, canvas, Report, source.Token, expected);
+                return (await runner.Run(), runner.AllReplaced);
             });
+            if (entry.Continuous && complete) gate = new();
             Log(message);
             Status.Text = message;
             Notify(message);
             return true;
         }
-        catch (OperationCanceledException) { Log(Status.Text = "已停止运行。"); }
+        catch (OperationCanceledException)
+        {
+            // Typing resumed between the final preview and the first click.
+            // Re-arm after idle, but respect explicit cancellation and partial work.
+            if (expected != null && started?.Clicked != true && !source.IsCancellationRequested)
+                gate = new();
+            Log(Status.Text = source.IsCancellationRequested ? "已停止运行。" : "检测到键鼠输入或页面内容变化，已中止本次操作。");
+        }
         catch (Exception ex) { Log(ex.Message); Notify(ex.Message); Status.Text = "本次运行已停止，请查看运行记录"; }
         finally
         {
@@ -176,11 +243,43 @@ public partial class MainWindow : Window
     private void Toggle(object sender, RoutedEventArgs e)
     {
         var entry = (Entry)((CheckBox)sender).DataContext;
-        if (!entry.Enabled && entry.Automatic && MessageBox.Show(this,
-            "进入即梦画布会自动执行此工作流，可能移动鼠标和点击。确认启用？", "开启自动模式", MessageBoxButton.YesNo) != MessageBoxResult.Yes)
+        if (!entry.Enabled && (entry.Automatic || entry.Continuous) && MessageBox.Show(this,
+            "此工作流会在前台即梦画布自动移动鼠标并点击。确认启用？", "开启自动模式", MessageBoxButton.YesNo) != MessageBoxResult.Yes)
         { Render(); return; }
         running?.Cancel();
         entries[entries.IndexOf(entry)] = entry with { Enabled = !entry.Enabled };
+        Apply();
+    }
+
+    private void ShowContinuous(object sender, RoutedEventArgs e)
+    {
+        var panel = (FrameworkElement)sender;
+        panel.Visibility = ((Entry)panel.DataContext).Definition.Id == "jimeng.reference"
+            ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    private void ToggleContinuous(object sender, RoutedEventArgs e)
+    {
+        SetContinuous((Entry)((CheckBox)sender).DataContext, false);
+    }
+
+    private void SetContinuous(Entry entry, bool fromKey)
+    {
+        running?.Cancel();
+        entries[entries.IndexOf(entry)] = entry with
+        {
+            Continuous = !entry.Continuous,
+            Automatic = false,
+            Enabled = !entry.Continuous || entry.Enabled
+        };
+        string message = entry.Continuous ? "全自动已关闭。" : "全自动已开启，画布内容稳定后会自动点击。";
+        Log(message);
+        if (fromKey && !IsActive)
+        {
+            notice?.Close();
+            notice = new Notice(message, 1.3);
+            notice.Show();
+        }
         Apply();
     }
 
@@ -189,10 +288,13 @@ public partial class MainWindow : Window
         if (running != null) return;
         var entry = (Entry)((Button)sender).DataContext;
         dialog = true;
+        // Let the focused recorder receive even currently registered hotkeys.
+        Unbind();
         var settings = new Settings(entry) { Owner = this };
-        bool save = settings.ShowDialog() == true;
-        dialog = false;
-        if (!save) return;
+        bool save;
+        try { save = settings.ShowDialog() == true; }
+        finally { dialog = false; }
+        if (!save) { BindKeys(); return; }
         entries[entries.IndexOf(entry)] = settings.Result;
         Apply();
     }

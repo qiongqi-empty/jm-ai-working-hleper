@@ -1,16 +1,33 @@
 <Window x:Class="Assistant.Settings" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
- Title="工作流设置" Width="430" SizeToContent="Height" ResizeMode="NoResize" WindowStartupLocation="CenterOwner">
+ Title="工作流设置" Width="460" SizeToContent="Height" ResizeMode="NoResize" WindowStartupLocation="CenterOwner">
+ <Window.Resources>
+  <Style TargetType="TextBox">
+   <Setter Property="IsReadOnly" Value="True"/>
+   <Setter Property="IsReadOnlyCaretVisible" Value="False"/>
+   <Setter Property="Padding" Value="12,8"/>
+   <Setter Property="BorderBrush" Value="#BFC8DF"/>
+   <Setter Property="Background" Value="#F6F7FB"/>
+   <Setter Property="FontWeight" Value="SemiBold"/>
+   <Setter Property="Width" Value="208"/>
+   <Setter Property="ContextMenu" Value="{x:Null}"/>
+   <EventSetter Event="PreviewKeyDown" Handler="RecordKey"/>
+  </Style>
+ </Window.Resources>
  <StackPanel Margin="26">
   <TextBlock x:Name="Heading" FontWeight="Bold" FontSize="19" TextWrapping="Wrap"/>
-  <RadioButton Name="Manual" Margin="0,22,0,12" Content="按快捷键运行一次"/>
-  <StackPanel Orientation="Horizontal" IsEnabled="{Binding IsChecked, ElementName=Manual}" Margin="18,0,0,0">
-   <CheckBox x:Name="Ctrl" Content="Ctrl" VerticalAlignment="Center" Margin="0,0,12,0"/>
-   <CheckBox x:Name="Alt" Content="Alt" VerticalAlignment="Center" Margin="0,0,12,0"/>
-   <CheckBox x:Name="Shift" Content="Shift" VerticalAlignment="Center" Margin="0,0,12,0"/>
-   <ComboBox Name="Function" Width="90" Padding="6"/>
-  </StackPanel>
-  <RadioButton Name="Auto" Margin="0,22,0,8" Content="每次进入即梦画布时自动运行一次"/>
-  <TextBlock Text="自动模式会在画布切到前台或启用时执行，可能移动鼠标并点击。仅为可信的工作流开启。" TextWrapping="Wrap" Foreground="{StaticResource Muted}" Margin="18,0,0,22" FontSize="13"/>
+  <RadioButton Name="Manual" Margin="0,20,0,10" Content="按快捷键运行一次"/>
+  <RadioButton Name="Auto" Margin="0,0,0,8" Content="每次进入即梦画布时自动运行一次"/>
+  <TextBlock Text="自动模式可能移动鼠标并点击。只为可信工作流开启。" TextWrapping="Wrap" Foreground="{StaticResource Muted}" FontSize="13"/>
+  <DockPanel Margin="0,22,0,0" IsEnabled="{Binding IsChecked, ElementName=Manual}">
+   <TextBox Name="RunKey" DockPanel.Dock="Right" AutomationProperties.Name="运行或停止本批快捷键"/>
+   <TextBlock Text="运行或停止本批" VerticalAlignment="Center"/>
+  </DockPanel>
+  <DockPanel Name="TogglePanel" Margin="0,12,0,0">
+   <TextBox Name="ToggleKey" DockPanel.Dock="Right" AutomationProperties.Name="开关全自动快捷键"/>
+   <TextBlock Text="开关全自动" VerticalAlignment="Center"/>
+  </DockPanel>
+  <TextBlock Text="点击框后按下组合键，例如 Ctrl+F9 或 Ctrl+Shift+R。按回车、退格或 Delete 清空。留空即不绑定。" TextWrapping="Wrap" Foreground="{StaticResource Muted}" Margin="0,14,0,0" FontSize="13"/>
+  <TextBlock Name="Feedback" TextWrapping="Wrap" Foreground="#A03A21" Margin="0,8,0,14" FontSize="13"/>
   <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
    <Button Content="取消" IsCancel="True" Margin="0,0,12,0"/>
    <Button Content="保存设置" IsDefault="True" Click="Save" Style="{StaticResource Primary}"/>

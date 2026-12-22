@@ -64,7 +64,11 @@ internal static class Recognition
         return null;
     }
 
-    private static OcrEngine? Chinese() => OcrEngine.TryCreateFromLanguage(new Language("zh-Hans"));
+    private static OcrEngine? Chinese()
+    {
+        try { return OcrEngine.TryCreateFromLanguage(new Language("zh-Hans")); }
+        catch (Exception ex) when (ex is InvalidOperationException or COMException or NotSupportedException or ArgumentException) { return null; }
+    }
 
     // Invert and enlarge the dark editor crop locally. No image leaves memory.
     private static async Task<OcrResult> Read(OcrEngine engine, Frame frame, Rectangle region, int scale)
@@ -104,7 +108,7 @@ internal static class Recognition
         return null;
     }
 
-    internal static async Task<Target[]> Targets(Frame frame, Point origin, string[] ignore)
+    internal static async Task<Target[]> Targets(Frame frame, Point origin, string[] ignore, Action<int> unreadable, Action<string> warning, CancellationToken token)
     {
         var box = frame.Editor();
         List<Target> ranges = [];
@@ -115,12 +119,16 @@ internal static class Recognition
         OcrEngine? engine = null;
         async Task<string?> ReadMarker(Marker marker)
         {
+            token.ThrowIfCancellationRequested();
             try
             {
                 if (LineAt(marker, origin) is { } value) return value;
             }
             catch (Exception ex) when (ex is ElementNotAvailableException or InvalidOperationException or COMException or NotSupportedException or ArgumentException) { }
 
+            var builtIn = MarkerResolver.Local(marker, box,
+                pad => ReadLocal(frame, marker.Label, warning, pad));
+            if (builtIn != null) return builtIn;
             // Tight crop excludes both punctuation marks and the surrounding
             // prompt. White padding in Read prevents clipping edge characters.
             engine ??= Chinese();
@@ -128,31 +136,33 @@ internal static class Recognition
             foreach (int factor in new[] { 4, 3 })
             {
                 if (marker.Label.Width * factor + 2 * Margin > OcrEngine.MaxImageDimension) continue;
-                var local = await Read(engine, frame, marker.Label, factor);
+                OcrResult local;
+                try { local = await Read(engine, frame, marker.Label, factor); }
+                catch (Exception ex) when (ex is InvalidOperationException or COMException or ArgumentException) { continue; }
                 if (local.Lines.Count != 1) continue;
                 string name = string.Concat(local.Lines[0].Words.Select(w => w.Text));
-                if (name.Length == 0) continue;
-                // A lost or extra Chinese character should not select a
-                // shorter/longer candidate with a similar name.
-                if (name.All(c => c is >= '\u3400' and <= '\u9fff') &&
-                    Math.Abs(marker.Label.Width / (box.Width / 47.5) - name.Length) > .65) continue;
-                return name;
+                if (MarkerResolver.Fits(marker, box, name)) return name;
             }
             return null;
         }
 
-        var targets = await MarkerResolver.Combine(ranges, markers, ReadMarker, ignore);
-        if (ranges.Count > 0) return targets;
+        var targets = await MarkerResolver.Combine(ranges, markers, ReadMarker, ignore, unreadable);
+        token.ThrowIfCancellationRequested();
+        // A provider may expose only the focused paragraph. Do not
+        // treat one accessible hit as proof the entire editor was read.
+        if (ranges.Count > 0 && markers.Length > 1 && markers.All(m => ranges.Any(m.Near))) return targets;
         engine ??= Chinese();
-        if (engine == null)
-        {
-            if (targets.Length > 0) return targets;
-            throw new InvalidOperationException("未读到待引用文本。请检查输入框，并在 Windows 语言选项中安装简体中文 OCR。");
-        }
+        if (engine == null) return targets;
         // Preserve full-panel OCR for markers that occur mid-sentence.
         int scale = Math.Min(3, ((int)OcrEngine.MaxImageDimension - 2 * Margin) / Math.Max(box.Width, box.Height));
-        if (scale < 1) throw new InvalidOperationException("画面过大，请缩小浏览器窗口。");
-        var result = await Read(engine, frame, box, scale);
+        if (scale < 1) return targets;
+        OcrResult result;
+        try { result = await Read(engine, frame, box, scale); }
+        catch (Exception ex) when (ex is InvalidOperationException or COMException or ArgumentException)
+        {
+            warning("系统整段识别不可用，保留逐行识别结果。");
+            return targets;
+        }
         var list = targets.ToList();
         foreach (var line in result.Lines)
         {
@@ -169,7 +179,9 @@ internal static class Recognition
                     int x = (int)Math.Round((r.Left - Margin + r.Width * colon / word.Text.Length) / scale) + box.Left;
                     int y = (int)Math.Round((r.Top - Margin + r.Height / 2) / scale) + box.Top;
                     if (frame.BeforeColon(new(x, y), r.Height / scale) is { } point && box.Contains(point) &&
-                        !markers.Any(m => m.Near(new Target(name, point))))
+                        !markers.Any(m => m.Near(new Target(name, point))) &&
+                        !list.Any(t => Math.Abs(t.Caret.Y - point.Y) < box.Width / 80 &&
+                                       Math.Abs(t.Caret.X - point.X) < box.Width / 45))
                         list.Add(new(name, point));
                     break;
                 }
@@ -180,27 +192,27 @@ internal static class Recognition
 
     private static readonly Lazy<LocalOcr> Model = new(() => new LocalOcr());
 
+    private static Reading ReadLocal(Frame frame, Rectangle row, Action<string> warning, int? pad = null)
+    {
+        try { return Model.Value.Read(frame, row, pad); }
+        catch (Exception ex) when (ex is TypeInitializationException or DllNotFoundException or
+            Microsoft.ML.OnnxRuntime.OnnxRuntimeException or System.IO.IOException or BadImageFormatException)
+        {
+            warning($"内置识别模型不可用（{ex.GetType().Name}），请检查 x64 VC++ 运行库和模型文件。已改用浏览器文本和 Windows OCR。");
+            return new("", 0);
+        }
+    }
+
     internal static Task<Candidate[]> Labels(Frame frame, Popup popup, Point origin, string target,
         Action<string> warning, CancellationToken token)
     {
-        Reading ReadLocal(Rectangle row)
-        {
-            try { return Model.Value.Read(frame, row); }
-            catch (Exception ex) when (ex is TypeInitializationException or DllNotFoundException or
-                Microsoft.ML.OnnxRuntime.OnnxRuntimeException or System.IO.IOException or BadImageFormatException)
-            {
-                warning($"内置识别模型不可用（{ex.GetType().Name}），请检查 x64 VC++ 运行库和模型文件。已改用浏览器文本和 Windows OCR。");
-                return new("", 0);
-            }
-        }
-
-        async Task<string?> Alternative(Rectangle row, Point point)
+        string? BrowserName(Rectangle row, Point point)
         {
             try
             {
                 var element = AutomationElement.FromPoint(new System.Windows.Point(point.X + origin.X, point.Y + origin.Y));
                 var bounds = element.Current.BoundingRectangle;
-                if (element.Current.ControlType == ControlType.Text && bounds.Width <= row.Width && bounds.Height <= row.Height &&
+                if (element.Current.ControlType == ControlType.Text && bounds.Height <= row.Height && bounds.Contains(point.X + origin.X, point.Y + origin.Y) &&
                     !string.IsNullOrWhiteSpace(element.Current.Name))
                     return element.Current.Name;
             }
@@ -208,6 +220,11 @@ internal static class Recognition
             {
                 // Only this row needs an alternative reader while the browser replaces nodes.
             }
+            return null;
+        }
+
+        async Task<string?> Alternative(Rectangle row, Point point)
+        {
             try
             {
                 var engine = Chinese();
@@ -222,6 +239,6 @@ internal static class Recognition
             return null;
         }
 
-        return PopupReader.Read(frame, popup, target, ReadLocal, Alternative, token);
+        return PopupReader.Read(frame, popup, target, row => ReadLocal(frame, row, warning), Alternative, token, BrowserName);
     }
 }

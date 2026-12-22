@@ -5,10 +5,16 @@ using Assistant.Core;
 
 namespace Assistant;
 
-public record Entry(Workflow Definition, string Key, bool Enabled, bool Automatic)
+public record Entry(Workflow Definition, string Key, bool Enabled, bool Automatic, bool Continuous = false, string ToggleKey = "Ctrl+F9")
 {
     [JsonIgnore]
-    public string TriggerText => Automatic ? "进入画布时" : Key;
+    public bool IsReference => Definition.Id == "jimeng.reference";
+    [JsonIgnore]
+    public string Badge => Automatic ? "进入画布时" : Key == "" ? "无快捷键" : Key;
+    [JsonIgnore]
+    public string ToggleHint => ToggleKey == "" ? "未绑定开关键" : ToggleKey;
+    [JsonIgnore]
+    public string TriggerText => Continuous ? $"全自动 · {Badge}" : Badge;
 }
 
 internal static class Library
@@ -33,7 +39,8 @@ internal static class Library
         foreach (var e in list)
         {
             Workflow.ValidateDefinition(e.Definition);
-            if (!Shortcuts.Valid(e.Key)) throw new InvalidDataException("配置中的快捷键无效。");
+            if (e.Continuous && (e.Automatic || e.Definition.Id != "jimeng.reference")) throw new InvalidDataException("全自动模式设置有误。");
+            if (!Shortcuts.Valid(e.Key) || !Shortcuts.Valid(e.ToggleKey)) throw new InvalidDataException("配置中的快捷键无效。");
         }
         int index = list.FindIndex(e => e.Definition.Id == builtin.Id);
         if (index < 0) list.Insert(0, new(builtin, builtin.Hotkey, false, false));

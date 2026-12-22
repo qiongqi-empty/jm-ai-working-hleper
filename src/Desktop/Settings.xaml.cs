@@ -1,4 +1,6 @@
 using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Input;
 using Assistant.Core;
 
 namespace Assistant;
@@ -11,21 +13,47 @@ public partial class Settings : Window
         InitializeComponent();
         Result = entry;
         Heading.Text = entry.Definition.Name;
-        Function.ItemsSource = Enumerable.Range(1, 12).Select(i => $"F{i}");
-        Function.SelectedItem = entry.Key.Split('+')[^1];
-        Ctrl.IsChecked = entry.Key.Contains("Ctrl");
-        Alt.IsChecked = entry.Key.Contains("Alt");
-        Shift.IsChecked = entry.Key.Contains("Shift");
+        RunKey.Text = entry.Key;
+        ToggleKey.Text = entry.ToggleKey;
+        TogglePanel.Visibility = entry.IsReference ? Visibility.Visible : Visibility.Collapsed;
+        if (entry.Continuous) Manual.Content = "全自动已开启，快捷键可停止或手动重试";
         Manual.IsChecked = !entry.Automatic;
         Auto.IsChecked = entry.Automatic;
     }
 
+    private void RecordKey(object sender, KeyEventArgs e)
+    {
+        Key key = e.Key == Key.System ? e.SystemKey : e.Key;
+        if (key is Key.Tab or Key.Escape) return;
+        e.Handled = true;
+        if (e.IsRepeat || key is Key.LeftAlt or Key.RightAlt or Key.LeftCtrl or Key.RightCtrl
+            or Key.LeftShift or Key.RightShift or Key.LWin or Key.RWin) return;
+        var field = (TextBox)sender;
+        Feedback.Text = "";
+        if (key is Key.Return or Key.Back or Key.Delete)
+        {
+            field.Text = "";
+            return;
+        }
+        string? combo = Shortcuts.Format((uint)Keyboard.Modifiers, (uint)KeyInterop.VirtualKeyFromKey(key));
+        if (combo == null) Feedback.Text = "请选择功能键，或用 Ctrl、Alt 等搭配字母、数字或方向键。";
+        else field.Text = combo;
+    }
+
     private void Save(object sender, RoutedEventArgs e)
     {
-        string key = (Ctrl.IsChecked == true ? "Ctrl+" : "") + (Alt.IsChecked == true ? "Alt+" : "") +
-            (Shift.IsChecked == true ? "Shift+" : "") + Function.SelectedItem;
-        if (!Shortcuts.Valid(key)) { MessageBox.Show(this, "请选择其他组合键。"); return; }
-        Result = Result with { Key = key, Automatic = Auto.IsChecked == true };
+        if (Result.IsReference && RunKey.Text != "" && RunKey.Text == ToggleKey.Text)
+        {
+            Feedback.Text = "运行和全自动开关不能使用同一快捷键。";
+            return;
+        }
+        Result = Result with
+        {
+            Key = RunKey.Text,
+            ToggleKey = ToggleKey.Text,
+            Automatic = Auto.IsChecked == true,
+            Continuous = Result.Continuous && Auto.IsChecked != true
+        };
         DialogResult = true;
     }
 }

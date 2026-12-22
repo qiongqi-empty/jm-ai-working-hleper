@@ -48,14 +48,17 @@ public sealed partial class Frame
     public IEnumerable<Marker> LeadingMarkers(Rectangle editor)
     {
         int font = Math.Clamp((int)Math.Round(editor.Width / 47.5), 9, 60);
+        // Segment only the leading columns. A bright recording bar or
+        // selection at the right edge must not connect several text lines.
+        int limit = Math.Min(editor.Right, editor.Left + 5 * font);
         int top = 0, left = editor.Right;
         for (int y = editor.Top; y <= editor.Bottom; y++)
         {
             int x = editor.Left;
             if (y < editor.Bottom)
-                while (x < editor.Right && gray[y * width + x] <= 135) x++;
+                while (x < limit && gray[y * width + x] <= 135) x++;
             else x = editor.Right;
-            if (x < editor.Right)
+            if (x < limit)
             {
                 if (left == editor.Right) top = y;
                 left = Math.Min(left, x);
@@ -84,7 +87,16 @@ public sealed partial class Frame
             {
                 if (BeforeColon(new(col, center), font) is not { } caret || !editor.Contains(caret)) continue;
                 int end = caret.X + Math.Max(1, font / 7);
+                // At fractional zoom the first antialiased column of
+                // the colon may have only one of its two dots.
+                int trim = 0;
+                while (trim < font / 5 && HasInk(new(end - 1, top, 1, h), 1))
+                {
+                    trim++;
+                    end--;
+                }
                 if (end - glyph.Right < font / 2 || HasInk(new(end - 1, top, 1, h), 1)) continue;
+                caret.X -= trim;
                 if (end + font / 2 >= editor.Right) break;
                 var label = Rectangle.FromLTRB(glyph.Right, top, end - 1, y);
                 if (editor.Contains(label) && HasInk(label))
@@ -109,25 +121,38 @@ public static class MarkerResolver
         return hits.Length == 1 && hits[0].Offset == 0 ? hits[0].Name : null;
     }
 
+    public static bool Fits(Marker marker, Rectangle editor, string name) =>
+        !string.IsNullOrWhiteSpace(name) && !name.Contains('…') &&
+        (!name.All(c => c is >= '\u3400' and <= '\u9fff') ||
+         Math.Abs(marker.Label.Width / (editor.Width / 47.5) - name.Length) <= .65);
+
+    public static string? Local(Marker marker, Rectangle editor, Func<int?, Reading> read)
+    {
+        var first = read(null);
+        if (first.Confidence >= .95 && Fits(marker, editor, first.Text)) return first.Text;
+        var second = read(Math.Max(2, (marker.Label.Height + 2) / 5));
+        return new[] { first, second }.Where(r => r.Confidence >= (r.Text.Length <= 2 ? .94 : .85) && Fits(marker, editor, r.Text))
+            .OrderByDescending(r => r.Confidence).FirstOrDefault()?.Text;
+    }
+
     public static async Task<Target[]> Combine(IEnumerable<Target> ranges, IEnumerable<Marker> markers,
-        Func<Marker, Task<string?>> readLabel, string[] ignore)
+        Func<Marker, Task<string?>> readLabel, string[] ignore, Action<int>? unreadable = null)
     {
         var targets = ranges.ToList();
-        int unreadable = 0;
+        int index = 0;
         foreach (var marker in markers)
         {
+            index++;
             if (targets.Any(marker.Near)) continue;
             string? name = await readLabel(marker);
             if (string.IsNullOrWhiteSpace(name) || name.Contains('…') ||
                 !References.Parse("@" + name + "：", []).Any(m => m.Name == name))
             {
-                unreadable++;
+                unreadable?.Invoke(index);
                 continue;
             }
             targets.Add(new(name, marker.Caret));
         }
-        if (unreadable > 0)
-            throw new InvalidOperationException($"定位到 {unreadable} 个 @ 标记，但未能读清名称。请将网页缩放调至 100%，检查简体中文 OCR 后重试。");
         return targets.Where(t => !ignore.Contains(t.Name, StringComparer.Ordinal))
             .OrderBy(t => t.Caret.Y).ThenBy(t => t.Caret.X).ToArray();
     }
