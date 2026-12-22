@@ -5,56 +5,89 @@ using Assistant.Core;
 // Only this test window receives messages. Never send input to the runner's desktop.
 internal sealed class TestMenu : Form
 {
-    private int selected = -1;
+    private Point? clicked;
     [DllImport("user32", CharSet = CharSet.Unicode)]
     private static extern nint SendMessage(nint hwnd, uint msg, nuint wParam, nint lParam);
 
     protected override void OnMouseUp(MouseEventArgs e)
     {
         base.OnMouseUp(e);
-        if (e.X >= 40 && e.X < 280 && e.Y >= 54 && e.Y < 262)
-            selected = (e.Y - 54) / 52;
+        clicked = e.Location;
+    }
+
+    private static byte[] Fixture(string name, int size)
+    {
+        using var file = File.OpenRead(Path.Combine(AppContext.BaseDirectory, name));
+        using var stream = new GZipStream(file, CompressionMode.Decompress);
+        var pixels = new byte[size];
+        stream.ReadExactly(pixels);
+        return pixels;
+    }
+
+    private Frame Render(Frame source)
+    {
+        ClientSize = new Size(source.Width, source.Height);
+        using var bitmap = new Bitmap(source.Width, source.Height);
+        for (int i = 0; i < source.Gray.Length; i++)
+        {
+            byte v = source.Gray[i];
+            bitmap.SetPixel(i % source.Width, i / source.Width, Color.FromArgb(v, v, v));
+        }
+        BackgroundImage = bitmap;
+        Refresh();
+        using var rendered = new Bitmap(source.Width, source.Height);
+        DrawToBitmap(rendered, ClientRectangle);
+        BackgroundImage = null;
+        var pixels = new byte[source.Gray.Length];
+        for (int i = 0; i < pixels.Length; i++) pixels[i] = rendered.GetPixel(i % source.Width, i / source.Width).R;
+        return new Frame(source.Width, source.Height, pixels);
+    }
+
+    private void Verify(LocalOcr ocr, Frame before, Frame after, Point caret, string wanted, int rows,
+        int index, Rectangle expected)
+    {
+        var popup = after.OpenedMenu(caret, before, 666, out var issue) ?? throw new Exception(issue ?? "Missing popup");
+        if (popup.Rows.Length != rows) throw new Exception($"Wrong row count {popup.Rows.Length}");
+        var result = Task.Run(async () => await PopupSearch.Wait(wanted,
+            async () => await PopupReader.Read(after, popup, wanted, r => ocr.Read(after, r),
+                (_, _) => Task.FromResult<string?>(null), default), default)).GetAwaiter().GetResult();
+        Console.WriteLine(PopupSearch.Describe(result.Candidates));
+        int row = PopupSearch.Choice(wanted, result.Candidates, out _);
+        if (row != index) throw new Exception($"Wrong candidate index {row}");
+        var point = result.Candidates[row].Center;
+        int coords = (point.Y << 16) | point.X;
+        clicked = null;
+        SendMessage(Handle, 0x201, 1, coords);
+        SendMessage(Handle, 0x202, 0, coords);
+        if (clicked is not Point hit || !expected.Contains(hit)) throw new Exception($"Incorrect destination: {clicked}");
+        Console.WriteLine($"PASS installed model and Windows message hit {wanted} row {row + 1}/{rows} at {point.X},{point.Y}");
     }
 
     [STAThread]
     static void Main()
     {
-        using var file = File.OpenRead(Path.Combine(AppContext.BaseDirectory, "popup.gray.gz"));
-        using var stream = new GZipStream(file, CompressionMode.Decompress);
-        var pixels = new byte[320 * 320];
-        stream.ReadExactly(pixels);
-        using var bitmap = new Bitmap(320, 320);
-        for (int i = 0; i < pixels.Length; i++)
-            bitmap.SetPixel(i % 320, i / 320, Color.FromArgb(pixels[i], pixels[i], pixels[i]));
-
         using var window = new TestMenu
         {
-            ClientSize = new Size(320, 320),
             FormBorderStyle = FormBorderStyle.None,
-            BackgroundImage = bitmap,
             BackgroundImageLayout = ImageLayout.None,
             AutoScaleMode = AutoScaleMode.None
         };
         window.Show();
-        window.Refresh();
-        using var rendered = new Bitmap(320, 320);
-        window.DrawToBitmap(rendered, new Rectangle(0, 0, 320, 320));
-        for (int i = 0; i < pixels.Length; i++) pixels[i] = rendered.GetPixel(i % 320, i / 320).R;
-        var frame = new Frame(320, 320, pixels);
-        var popup = frame.Menu(new Point(210, 282)) ?? throw new Exception("Missing popup");
-        const string wanted = "林知夏";
         using var ocr = new LocalOcr();
-        var result = Task.Run(async () => await PopupSearch.Wait(wanted,
-            async () => await PopupReader.Read(frame, popup, wanted, r => ocr.Read(frame, r),
-                (_, _) => Task.FromResult<string?>(null), default), default)).GetAwaiter().GetResult();
-        Console.WriteLine(PopupSearch.Describe(result.Candidates));
-        int row = References.Unique(wanted, result.Candidates.Select(c => c.Name).ToArray());
-        if (row != 1) throw new Exception("Expected exact name in second row");
-        var point = result.Candidates[row].Center;
-        int coords = (point.Y << 16) | point.X;
-        SendMessage(window.Handle, 0x201, 1, coords);
-        SendMessage(window.Handle, 0x202, 0, coords);
-        if (window.selected != 1) throw new Exception($"Incorrect destination: {window.selected}");
-        Console.WriteLine($"PASS installed model and Windows message hit row 2 at {point.X},{point.Y}");
+        var first = window.Render(new Frame(320, 320, Fixture("popup.gray.gz", 320 * 320)));
+        window.Verify(ocr, new Frame(320, 320, new byte[320 * 320]), first, new Point(210, 282),
+            "林知夏", 4, 1, new Rectangle(92, 120, 45, 24));
+
+        // Same overlap as the failing layout, cropped to the popup neighborhood.
+        const int width = 480, height = 320;
+        var canvas = new Frame(width, height, new byte[width * height]);
+        Array.Fill(canvas.Gray, (byte)13);
+        for (int y = 8; y < 243; y++) Array.Fill(canvas.Gray, (byte)36, y * width + 143, 296);
+        var before = window.Render(canvas);
+        var tile = Fixture("lawn.gray.gz", 240 * 88);
+        for (int i = 0; i < tile.Length; i++)
+            if (tile[i] != 0) canvas.Gray[(144 + i / 240) * width + 40 + i % 240] = tile[i];
+        window.Verify(ocr, before, window.Render(canvas), new Point(259, 250),
+            "庄园海选草坪", 1, 0, new Rectangle(92, 194, 84, 20));
     }
 }

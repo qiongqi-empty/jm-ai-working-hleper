@@ -18,6 +18,8 @@ internal sealed class JimengCanvas : ICanvas
     private bool warned;
     private Frame? snapshot;
     private Popup? popup;
+    private Frame? beforeOpen;
+    private int editorWidth;
     private Point caret;
 
     internal JimengCanvas(CancellationToken cancellation, Action<string> report, bool monitor = false)
@@ -111,25 +113,35 @@ internal sealed class JimengCanvas : ICanvas
     {
         caret = item.Caret;
         if (snapshot!.Menu(caret) != null) throw new InvalidOperationException("请先关闭已有的素材弹窗。");
+        beforeOpen = snapshot;
+        editorWidth = beforeOpen.Editor().Width;
         // Only check the text immediately left of the caret, avoiding its blink.
         await Click(caret, new(caret.X - 22, caret.Y - 6, 20, 12));
-        var before = snapshot;
+        string? locationIssue = null;
         var result = await PopupSearch.Wait(item.Name, async () =>
         {
             Guard();
             var after = Recognition.Capture(window);
-            popup = after.Menu(caret, requireInk: false);
-            if (popup == null || before.Stable(after, popup.Bounds))
+            popup = after.OpenedMenu(caret, beforeOpen, editorWidth, out var issue);
+            if (popup == null)
             {
-                popup = null;
+                locationIssue = issue ?? locationIssue;
                 return null;
             }
+            locationIssue = null;
             snapshot = after;
             return await Recognition.Labels(after, popup, window.Location, item.Name, WarnOnce, token);
         }, token);
-        if (result.Candidates.Length == 0 && popup != null) Dismiss();
+        if (result.Candidates.Length == 0)
+        {
+            if (popup != null) Dismiss();
+            else if (locationIssue != null) return new([], locationIssue);
+        }
         return result;
     }
+
+    private Popup? CurrentMenu(Frame frame) =>
+        beforeOpen == null ? null : frame.OpenedMenu(caret, beforeOpen, editorWidth, out _);
 
     public async Task Choose(Candidate candidate)
     {
@@ -139,7 +151,8 @@ internal sealed class JimengCanvas : ICanvas
         {
             Guard();
             var now = Recognition.Capture(window);
-            if (popup.Rows.All(r => snapshot!.Stable(now, r))) break;
+            if (CurrentMenu(now)?.Bounds == popup.Bounds &&
+                popup.Rows.All(r => snapshot!.Stable(now, r))) break;
             if (attempt == 4) throw new InvalidOperationException("候选列表持续变化，无法确认行号。请移开遮挡后重试。");
             await Task.Delay(100, token);
         }
@@ -148,7 +161,7 @@ internal sealed class JimengCanvas : ICanvas
         {
             await Task.Delay(attempt == 0 ? 350 : 150, token);
             Guard();
-            if (Recognition.Capture(window).Menu(caret, requireInk: false) == null) break;
+            if (CurrentMenu(Recognition.Capture(window)) == null) break;
             if (attempt == 10) throw new InvalidOperationException("点击后素材列表仍未关闭，请检查录屏浮层或手动关闭列表。");
         }
         popup = null;
@@ -157,7 +170,7 @@ internal sealed class JimengCanvas : ICanvas
     public void Dismiss()
     {
         Guard();
-        if (popup == null || Recognition.Capture(window).Menu(caret, requireInk: false)?.Bounds != popup.Bounds)
+        if (popup == null || CurrentMenu(Recognition.Capture(window))?.Bounds != popup.Bounds)
             throw new InvalidOperationException("素材列表已变化，已停止。");
         Guard();
         Native.keybd_event(0x1B, 0, 0, 0);
@@ -165,7 +178,7 @@ internal sealed class JimengCanvas : ICanvas
         Thread.Sleep(220);
         if (idleSince != null) idleSince = Native.InputTime() ?? throw new OperationCanceledException();
         Guard();
-        if (Recognition.Capture(window).Menu(caret) != null)
+        if (CurrentMenu(Recognition.Capture(window)) != null)
             throw new InvalidOperationException("请手动关闭素材列表。");
         popup = null;
     }

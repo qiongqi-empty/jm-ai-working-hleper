@@ -225,6 +225,70 @@ using (var compressed = File.OpenRead(Path.Combine(AppContext.BaseDirectory, "fi
 using (var stream = new System.IO.Compression.GZipStream(compressed, System.IO.Compression.CompressionMode.Decompress))
 using (var reader = new LocalOcr())
 {
+    using var lawnFile = File.OpenRead(Path.Combine(AppContext.BaseDirectory, "fixtures", "lawn.gray.gz"));
+    using var lawnStream = new System.IO.Compression.GZipStream(lawnFile, System.IO.Compression.CompressionMode.Decompress);
+    var tile = new byte[240 * 88];
+    lawnStream.ReadExactly(tile);
+    foreach (string scene in new[] { "plain", "connector", "panel", "same-gray", "focus", "top", "below" })
+    {
+        const int width = 1356, height = 893;
+        var buffer = new byte[width * height];
+        Array.Fill(buffer, (byte)13);
+        void Fill(int x, int y, int w, int h, byte value)
+        {
+            for (int i = y; i < y + h; i++) Array.Fill(buffer, value, i * width + x, w);
+        }
+        Fill(593, 426, 682, 372, 30);
+        if (scene == "connector") Fill(190, 611, 305, 3, 50);
+        if (scene == "top") Fill(490, 460, 240, 104, 39);
+        if (scene is "panel" or "same-gray") Fill(593, 428, 296, 235, (byte)(scene == "panel" ? 36 : 38));
+        var background = new Frame(width, height, (byte[])buffer.Clone());
+        if (scene == "focus") Fill(593, 428, 296, 235, 36);
+        int top = scene == "below" ? 688 : 564;
+        void Paste(int y)
+        {
+            for (int j = 0; j < 88; j++)
+                for (int x = 0; x < 240; x++)
+                    if (tile[j * 240 + x] != 0) buffer[(y + j) * width + x + 490] = tile[j * 240 + x];
+        }
+        Paste(top);
+        var opened = new Frame(width, height, buffer);
+        var caret = new Point(709, 670);
+        if (scene == "connector")
+            Check(opened.Menu(caret, false) == null, "reproduce merged connector hiding the menu in a single frame");
+        if (scene == "panel")
+        {
+            var wrong = opened.Menu(caret, false)!;
+            Check(wrong.Rows.Length == 3 && wrong.Rows.All(r => !opened.HasInk(r)), "reproduce three unrelated empty rows");
+        }
+        foreach (double factor in scene == "connector" ? new[] { .8, 1, 1.2, 1.5 } : new[] { 1.0 })
+        {
+            var prior = factor == 1 ? background : Resize(background, factor);
+            var after = factor == 1 ? opened : Resize(opened, factor);
+            var point = new Point((int)(caret.X * factor), (int)(caret.Y * factor));
+            int editorWidth = (int)(666 * factor);
+            var detected = after.OpenedMenu(point, prior, editorWidth, out var issue);
+            Check(detected?.Rows.Length == 1 && issue == null, $"locate one row over {scene} x{factor}");
+            var choices = await PopupReader.Read(after, detected!, lawn, r => reader.Read(after, r), Unavailable, default);
+            var selected = PopupSearch.Choice(lawn, choices, out _);
+            Check(selected == 0 && Math.Abs(choices[0].Center.X - 584 * factor) < 6 &&
+                Math.Abs(choices[0].Center.Y - (top + 60) * factor) < 6, $"OCR to lawn label center over {scene} x{factor}");
+        }
+        if (scene == "plain")
+        {
+            Check(opened.OpenedMenu(caret, opened, 666, out _) == null, "pre-existing menu cannot be a new one");
+            Check(opened.OpenedMenu(caret, background, 480, out var why) == null && why != null, "wrong scale is reported");
+            Paste(688);
+            Check(opened.OpenedMenu(caret, background, 666, out var many) == null && many!.Contains("多个"),
+                "two newly opened panels are ambiguous");
+            Fill(490, 564, 240, 212, 13);
+            Fill(490, 564, 240, 88, 38);
+            Fill(542, 619, 84, 12, 230);
+            Check(opened.OpenedMenu(caret, background, 666, out var caption) == null && caption != null,
+                "new gray tile without caption is not an asset menu");
+        }
+    }
+
     foreach (int zoom in new[] { 80, 100, 120 })
         foreach (string kind in new[] { "clip", "full", "other" })
         {
@@ -233,7 +297,8 @@ using (var reader = new LocalOcr())
             var gray = new byte[400 * 200];
             unpack.ReadExactly(gray);
             var scene = new Frame(400, 200, gray);
-            var one = scene.Menu(new Point(160, zoom == 80 ? 104 : 130))!;
+            var one = scene.OpenedMenu(new Point(160, zoom == 80 ? 104 : 130),
+                new Frame(400, 200, new byte[400 * 200]), (int)(666 * zoom / 100.0), out _)!;
             string name = kind == "full" ? "草坪" : "县城国营大饭店后院";
             var labels = await PopupReader.Read(scene, one, name, r => reader.Read(scene, r), Unavailable, default);
             Console.WriteLine(PopupSearch.Describe(labels));
@@ -254,7 +319,7 @@ using (var reader = new LocalOcr())
     var pixels = new byte[320 * 320];
     stream.ReadExactly(pixels);
     var image = new Frame(320, 320, pixels);
-    var menu = image.Menu(new Point(210, 282))!;
+    var menu = image.OpenedMenu(new Point(210, 282), new Frame(320, 320, new byte[320 * 320]), 666, out _)!;
     Task<string?> Unavailable(Rectangle row, Point point) => Task.FromResult<string?>(null);
     var rows = await PopupReader.Read(image, menu, match.Name, r => reader.Read(image, r), Unavailable, default);
     Console.WriteLine(PopupSearch.Describe(rows));
@@ -311,7 +376,14 @@ if (args.Length > 0)
             foreach (var (x, y) in new[] { (515, 957), (529, 981), (515, 1005), (501, 1029), (557, 1053) })
                 Check(frame.BeforeColon(new Point(x - 3, y), 14) is { } caret && Math.Abs(caret.X - x) <= 1,
                     $"recording caret at {x},{y}");
-        var menu = frame.Menu(new Point(t == 14 ? 555 : 515, t switch { 2 => 957, 6 => 981, 8 => 1005, _ => 1053 }));
+        var anchor = new Point(t == 14 ? 555 : 515, t switch { 2 => 957, 6 => 981, 8 => 1005, _ => 1053 });
+        var menu = frame.Menu(anchor);
+        if (t is 2 or 6 or 8 or 14)
+        {
+            var prior = new Frame(1424, 1326, File.ReadAllBytes(Path.Combine(args[0], $"test{(t == 2 ? 0 : 4)}.gray")));
+            menu = frame.OpenedMenu(anchor, prior, prior.Editor().Width, out var issue);
+            Check(menu != null && issue == null, $"recording {t}s isolate new caption and rows");
+        }
         if (menu != null)
         {
             string name = t switch { 2 => "许曼妮", 6 => "心腹佣人", 8 => "林知夏", 14 => "庄园海选草坪", _ => throw new Exception() };
