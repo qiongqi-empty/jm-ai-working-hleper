@@ -1,0 +1,112 @@
+using System.Drawing;
+
+namespace Assistant.Core;
+
+public record Target(string Name, Point Caret);
+public record Candidate(string Name, Point Center);
+
+public interface ICanvas
+{
+    Task<Target[]> Scan(string[] ignore);
+    Task<Candidate[]> Open(Target item);
+    Task Choose(Candidate candidate);
+    void Dismiss();
+}
+
+public sealed class Runner(Workflow workflow, ICanvas canvas, Action<string> progress, CancellationToken token)
+{
+    private int budget = 1500;
+    private Target[] targets = [];
+    private Target? current;
+    private Candidate[] menu = [];
+    private int successes, skipped, occurrence, freshCount;
+    private bool selected;
+
+    public async Task<string> Run()
+    {
+        await Execute(workflow.Flows["main"]);
+        if (targets.Length == 0) return "当前可见区域没有待引用素材。";
+        return $"发现 {targets.Length} 项，已引用 {successes} 项，跳过 {skipped} 项。";
+    }
+
+    private async Task Execute(Step[] steps)
+    {
+        foreach (var step in steps)
+        {
+            token.ThrowIfCancellationRequested();
+            if (--budget < 0) throw new InvalidOperationException("达到本次运行的步骤上限。");
+            switch (step.Op)
+            {
+                case "call":
+                    await Execute(workflow.Flows[step.Flow!]);
+                    break;
+                case "if":
+                    bool test = step.When switch
+                    {
+                        "found" => targets.Length > 0,
+                        "menu" => menu.Length > 0,
+                        "selected" => selected,
+                        _ => false
+                    };
+                    await Execute(test ? step.Body! : step.Else ?? []);
+                    break;
+                case "scan" when current == null:
+                    targets = await canvas.Scan(workflow.Ignore);
+                    if (targets.Length > 100) throw new InvalidOperationException("一次最多处理 100 个可见标记。");
+                    break;
+                case "report":
+                    progress($"发现 {targets.Length} 个待引用标记。");
+                    break;
+                case "each" when current == null:
+                    // Process from the end. Inserting a chip can reflow all later text.
+                    for (int i = targets.Length - 1; i >= 0; i--)
+                    {
+                        token.ThrowIfCancellationRequested();
+                        current = targets[i];
+                        selected = false;
+                        occurrence = targets.Take(i).Count(t => t.Name == current.Name);
+                        await Execute(step.Body!);
+                        if (menu.Length > 0) { canvas.Dismiss(); menu = []; }
+                        if (!selected) skipped++;
+                        current = null;
+                    }
+                    break;
+                case "open" when current != null && !selected && menu.Length == 0:
+                    var fresh = (await canvas.Scan(workflow.Ignore)).Where(t => t.Name == current.Name).ToArray();
+                    if (fresh.Length <= occurrence)
+                    {
+                        progress($"「{current.Name}」已移出可见区域，跳过。");
+                        break;
+                    }
+                    current = fresh[occurrence];
+                    freshCount = fresh.Length;
+                    progress($"正在匹配「{current.Name}」");
+                    token.ThrowIfCancellationRequested();
+                    menu = await canvas.Open(current);
+                    if (menu.Length == 0) progress("未找到可确认的素材弹窗。");
+                    break;
+                case "choose" when menu.Length > 0 && current != null:
+                    int index = References.Unique(current.Name, menu.Select(c => c.Name).ToList());
+                    token.ThrowIfCancellationRequested();
+                    if (index == -1)
+                    {
+                        progress($"「{current.Name}」没有唯一同名项，跳过。");
+                        canvas.Dismiss();
+                    }
+                    else
+                    {
+                        await canvas.Choose(menu[index]);
+                        var remaining = await canvas.Scan(workflow.Ignore);
+                        if (remaining.Count(t => t.Name == current.Name) >= freshCount)
+                            throw new InvalidOperationException($"未确认「{current.Name}」已引用，已停止，请检查画布。");
+                        successes++;
+                        selected = true;
+                    }
+                    menu = [];
+                    break;
+                default:
+                    throw new InvalidOperationException($"当前状态不能执行 {step.Op}。");
+            }
+        }
+    }
+}

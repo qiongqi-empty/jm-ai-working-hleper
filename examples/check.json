@@ -1,0 +1,16 @@
+{
+  "version": 1,
+  "id": "jimeng.check",
+  "name": "检查待引用素材",
+  "description": "进入即梦画布时只统计待引用的名称，不点击。",
+  "hotkey": "Ctrl+F8",
+  "trigger": "enter",
+  "ignore": ["上段尾帧"],
+  "flows": {
+    "main": [
+      { "op": "scan" },
+      { "op": "if", "when": "found", "body": [{ "op": "call", "flow": "count" }] }
+    ],
+    "count": [{ "op": "report" }]
+  }
+}
