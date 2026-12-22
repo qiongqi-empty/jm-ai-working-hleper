@@ -3,8 +3,10 @@ from pathlib import Path
 import os
 import subprocess
 import tempfile
+import xml.etree.ElementTree as ET
 
 root = Path(__file__).resolve().parent.parent
+version = ET.parse(root / "Directory.Build.props").findtext(".//Version")
 dist = root / "dist"
 dist.mkdir(exist_ok=True)
 with tempfile.TemporaryDirectory(dir=dist) as temp:
@@ -19,4 +21,5 @@ with tempfile.TemporaryDirectory(dir=dist) as temp:
             print(f'{command} "$INSTDIR\\{relative}"', file=manifest)
     flag = "/" if os.name == "nt" else "-"
     subprocess.run(["makensis", flag+"V2", flag+"DStage=" + Path(temp).name,
+                    flag+"DAppVersion=" + version,
                     "installer/setup.nsi"], cwd=root, check=True)

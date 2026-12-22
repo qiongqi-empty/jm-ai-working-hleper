@@ -25,7 +25,7 @@ public sealed class Runner(Workflow workflow, ICanvas canvas, Action<string> pro
     public async Task<string> Run()
     {
         await Execute(workflow.Flows["main"]);
-        if (targets.Length == 0) return "当前可见区域没有待引用素材。";
+        if (targets.Length == 0) return "未识别到标记。若有漏项，请将缩放调至 100% 并显示完整行。";
         return $"发现 {targets.Length} 项，已引用 {successes} 项，跳过 {skipped} 项。";
     }
 
