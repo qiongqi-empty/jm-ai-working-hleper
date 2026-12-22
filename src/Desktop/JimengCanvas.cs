@@ -11,13 +11,16 @@ internal sealed class JimengCanvas : ICanvas
     private readonly AutomationElement address;
     private readonly string url;
     private readonly CancellationToken token;
+    private readonly Action<string> progress;
+    private bool warned;
     private Frame? snapshot;
     private Popup? popup;
     private Point caret;
 
-    internal JimengCanvas(CancellationToken cancellation)
+    internal JimengCanvas(CancellationToken cancellation, Action<string> report)
     {
         token = cancellation;
+        progress = report;
         handle = Native.GetForegroundWindow();
         if (!Browser.Supported(handle) || Browser.Address(handle) is not { } bar)
             throw new InvalidOperationException("请切到即梦 AI 画布，保持地址栏可见后再试。");
@@ -66,7 +69,12 @@ internal sealed class JimengCanvas : ICanvas
         // Only check the text immediately left of the caret, avoiding its blink.
         Click(caret, new(caret.X - 22, caret.Y - 6, 20, 12));
         var before = snapshot;
-        string? readError = null;
+        void WarnOnce(string message)
+        {
+            if (warned) return;
+            warned = true;
+            progress(message);
+        }
         var result = await PopupSearch.Wait(item.Name, async () =>
         {
             Guard();
@@ -78,28 +86,10 @@ internal sealed class JimengCanvas : ICanvas
                 return null;
             }
             snapshot = after;
-            if (popup.Rows.Any(r => !after.HasInk(r))) return [];
-            try
-            {
-                var labels = await Recognition.Labels(after, popup, window.Location);
-                readError = null;
-                return labels;
-            }
-            catch (InvalidOperationException ex)
-            {
-                // An empty/loading row may have no accessibility name yet.
-                readError = ex.Message;
-                return [];
-            }
-            catch (Exception ex) when (ex is ElementNotAvailableException or
-                System.Runtime.InteropServices.COMException or NotSupportedException)
-            {
-                // Chromium can replace an accessibility node as results load.
-                return [];
-            }
+            return await Recognition.Labels(after, popup, window.Location, item.Name, WarnOnce, token);
         }, token);
         if (result.Candidates.Length == 0 && popup != null) Dismiss();
-        return result.Candidates.Length == 0 && readError != null ? result with { Reason = readError } : result;
+        return result;
     }
 
     public async Task Choose(Candidate candidate)

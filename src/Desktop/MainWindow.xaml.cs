@@ -145,8 +145,9 @@ public partial class MainWindow : Window
                 for (int i = 0; i < 20 && new[] { 16, 17, 18 }.Any(k => Native.GetAsyncKeyState(k) < 0); i++)
                     await Task.Delay(50, source.Token);
                 if (Native.GetForegroundWindow() != original) throw new OperationCanceledException();
-                return await new Runner(entry.Definition, new JimengCanvas(source.Token),
-                    msg => Dispatcher.BeginInvoke(() => Log(msg)), source.Token).Run();
+                void Report(string msg) => Dispatcher.BeginInvoke(() => Log(msg));
+                return await new Runner(entry.Definition, new JimengCanvas(source.Token, Report),
+                    Report, source.Token).Run();
             });
             Log(message);
             Status.Text = message;

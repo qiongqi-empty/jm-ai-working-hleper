@@ -3,7 +3,7 @@ using System.Drawing;
 namespace Assistant.Core;
 
 public record Target(string Name, Point Caret);
-public record Candidate(string Name, Point Center);
+public record Candidate(string Name, Point Center, bool Uncertain = false);
 
 public interface ICanvas
 {
@@ -86,7 +86,7 @@ public sealed class Runner(Workflow workflow, ICanvas canvas, Action<string> pro
                     var result = await canvas.Open(current);
                     menu = result.Candidates;
                     if (menu.Length == 0) progress($"「{current.Name}」等待 {PopupSearch.TimeoutMs / 1000} 秒，{result.Reason}，跳过。");
-                    else progress($"「{current.Name}」已读取 {menu.Length} 个候选。");
+                    else progress($"「{current.Name}」{PopupSearch.Describe(menu)}");
                     break;
                 case "choose" when menu.Length > 0 && current != null:
                     int index = References.Unique(current.Name, menu.Select(c => c.Name).ToList());
@@ -99,6 +99,7 @@ public sealed class Runner(Workflow workflow, ICanvas canvas, Action<string> pro
                     else
                     {
                         await canvas.Choose(menu[index]);
+                        progress($"已点击第 {index + 1} 行「{current.Name}」，正在核对引用。");
                         var remaining = await canvas.Scan(workflow.Ignore);
                         if (remaining.Count(t => t.Name == current.Name) >= freshCount)
                             throw new InvalidOperationException($"未确认「{current.Name}」已引用，已停止，请检查画布。");

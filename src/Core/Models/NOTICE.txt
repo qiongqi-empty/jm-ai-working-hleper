@@ -1,0 +1,12 @@
+ch_PP-OCRv4_rec_infer.onnx
+Chinese text recognition model from PaddleOCR (PaddlePaddle), distributed as
+ONNX by RapidOCR under the Apache License 2.0. The model is unmodified.
+https://github.com/PaddlePaddle/PaddleOCR
+https://github.com/RapidAI/RapidOCR
+Source: https://pypi.org/project/rapidocr-onnxruntime/1.4.4/
+Archive: rapidocr_onnxruntime-1.4.4-py3-none-any.whl
+Archive SHA-256: 971d7d5f223a7a808662229df1ef69893809d8457d834e6373d3854bc1782cbf
+Model path: rapidocr_onnxruntime/models/ch_PP-OCRv4_rec_infer.onnx
+Model SHA-256: 48fc40f24f6d2a207a2b1091d3437eb3cc3eb6b676dc3ef9c37384005483683b
+
+Inference engine: Microsoft.ML.OnnxRuntime, MIT license.

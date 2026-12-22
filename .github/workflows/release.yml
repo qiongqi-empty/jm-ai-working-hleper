@@ -61,7 +61,10 @@ jobs:
         with:
           name: windows-setup
           path: dist
-      - name: Test interactive setup, launch and removal
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+      - name: Test setup, launch, installed OCR, popup selection and removal
         shell: pwsh
         env:
           RUNNER_ENVIRONMENT: ${{ runner.environment }}

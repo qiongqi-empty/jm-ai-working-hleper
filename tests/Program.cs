@@ -178,9 +178,36 @@ foreach (int scale in new[] { 1, 2 })
     Check(!f.Stable(before, new(292 * scale, 391 * scale, 20, 12)) && f.Menu(point) == null, "stale or unreadable row");
 }
 
+using (var compressed = File.OpenRead(Path.Combine(AppContext.BaseDirectory, "fixtures", "popup.gray.gz")))
+using (var stream = new System.IO.Compression.GZipStream(compressed, System.IO.Compression.CompressionMode.Decompress))
+using (var reader = new LocalOcr())
+{
+    var pixels = new byte[320 * 320];
+    stream.ReadExactly(pixels);
+    var image = new Frame(320, 320, pixels);
+    var menu = image.Menu(new Point(210, 282))!;
+    Task<string?> Unavailable(Rectangle row, Point point) => Task.FromResult<string?>(null);
+    var rows = await PopupReader.Read(image, menu, match.Name, r => reader.Read(image, r), Unavailable, default);
+    Console.WriteLine(PopupSearch.Describe(rows));
+    var exactChoice = await Poll(_ => rows);
+    int found = References.Unique(match.Name, exactChoice.Menu.Candidates.Select(c => c.Name).ToList());
+    Check(found == 1 && menu.Rows[1].Contains(rows[found].Center), "synthetic pixels through local OCR to second-row click");
+    var longerUnreadable = await PopupReader.Read(image, menu, match.Name,
+        r => r.Y == menu.Rows[1].Y ? new Reading(match.Name, .99) : new Reading("", 0), Unavailable, default);
+    var retained = await Poll(_ => longerUnreadable);
+    Check(retained.Menu.Candidates.Length == 4 && retained.Menu.Candidates[1].Name == match.Name,
+        "unreadable but visibly longer rows do not discard the only exact name");
+    var ambiguous = await Poll(_ => [match, new Candidate("", new Point(140, 170), true)]);
+    Check(ambiguous.Menu.Candidates.Length == 0 && ambiguous.Menu.Reason!.Contains("无法排除重名"),
+        "unresolved potential duplicate blocks the click");
+    var nonTargetChanges = await Poll(ms => [match, ms == 0 ? similar : new Candidate("林知夏-礼服", similar.Center)]);
+    Check(nonTargetChanges.Reads == 2, "other labels changing do not reset a stable exact match");
+}
+
 // Optional local replay. Never commit customer frames.
 if (args.Length > 0)
 {
+    using var ocr = new LocalOcr();
     foreach (int t in new[] { 0, 2, 4, 6, 8, 14, 16 })
     {
         var frame = new Frame(1424, 1326, File.ReadAllBytes(Path.Combine(args[0], $"test{t}.gray")));
@@ -204,6 +231,16 @@ if (args.Length > 0)
                 Check(frame.BeforeColon(new Point(x - 3, y), 14) is { } caret && Math.Abs(caret.X - x) <= 1,
                     $"recording caret at {x},{y}");
         var menu = frame.Menu(new Point(t == 14 ? 555 : 515, t switch { 2 => 957, 6 => 981, 8 => 1005, _ => 1053 }));
+        if (menu != null)
+        {
+            string name = t switch { 2 => "许曼妮", 6 => "心腹佣人", 8 => "林知夏", 14 => "庄园海选草坪", _ => throw new Exception() };
+            var rows = await PopupReader.Read(frame, menu, name, r => ocr.Read(frame, r), (_, _) => Task.FromResult<string?>(null), default);
+            Console.WriteLine($"Frame {t}s  {PopupSearch.Describe(rows)} {rows[0].Center}");
+            var ready = await PopupSearch.Wait(name, () => Task.FromResult<Candidate[]?>(rows), default);
+            int index = References.Unique(name, ready.Candidates.Select(c => c.Name).ToArray());
+            Check(index == 0 && menu.Rows[0].Contains(ready.Candidates[index].Center), $"recording {t}s OCR to exact candidate");
+            if (t == 8) Check(rows.Select(c => c.Name).SequenceEqual(["林知夏", "林知夏卧室", "林知夏-订婚礼服", "林知夏-慈善晚宴礼服"]), "read every Lin menu label from pixels");
+        }
         if (t is 0 or 4 or 16)
             Check(menu == null && frame.Editor().Contains(515, 957) && !frame.Editor().Contains(1090, 1160), $"recording {t}s editor");
         else

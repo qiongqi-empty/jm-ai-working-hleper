@@ -92,5 +92,8 @@ $app = Wait-ForResult 'launch from the custom folder' {
         Select-Object -First 1
 }
 if (!$app.CloseMainWindow() -or !$app.WaitForExit(20000)) { throw 'App did not close.' }
+$env:AssistantHome = $folder
+dotnet run --project installer/PopupTest -c Release
+if ($LASTEXITCODE -ne 0) { throw 'Installed model or popup selection check failed.' }
 Start-Process -FilePath (Join-Path $folder 'Uninstall.exe') -ArgumentList '/S' -Wait
 $null = Wait-ForResult 'uninstall' { !(Test-Path $exe) -and !(Test-Path $registry) }
