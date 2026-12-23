@@ -12,8 +12,29 @@ public sealed class BoundGlyphs(string name, Func<string, int, IEnumerable<Frame
     private Frame[] Templates(string text, int size)
     {
         if (!cache.TryGetValue((text, size), out var result))
-            cache[(text, size)] = result = render(text, size).ToArray();
+            cache[(text, size)] = result = render(text, size).SelectMany(Variants).ToArray();
         return result;
+    }
+
+    // Fractional scaling softens browser strokes. Preserve the sharp sample
+    // and apply the same small separable blur to both competing spellings.
+    private static IEnumerable<Frame> Variants(Frame source)
+    {
+        yield return source;
+        int w = source.Width, h = source.Height;
+        var tmp = new int[w * h];
+        for (int pass = 0; pass < 2; pass++)
+        {
+            var pixels = source.Gray;
+            var result = (byte[])pixels.Clone();
+            for (int i = 1; i < pixels.Length - 1; i++)
+                tmp[i] = pixels[i - 1] + 2 * pixels[i] + pixels[i + 1];
+            for (int y = 1; y < h - 1; y++)
+                for (int i = y * w + 1; i < (y + 1) * w - 1; i++)
+                    result[i] = (byte)((tmp[i - w] + 2 * tmp[i] + tmp[i + w] + 8) / 16);
+            source = new(w, h, result);
+            yield return source;
+        }
     }
 
     public bool Confirms(Frame frame, Rectangle ink, double glyph, string target, string observed)
