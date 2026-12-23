@@ -110,6 +110,14 @@ internal sealed class TestMenu : Form
                 person, 2, 0, new Rectangle(x + 65, 96, person.Length * 18, 25), 833, unreadableFirst: file == "xiaoman");
         }
 
+        // With no sibling row and no prompt crop, use both installed-model rereads.
+        var single = new Frame(370, 160, new byte[370 * 160]);
+        var director = Fixture("director.gray.gz", 300 * 110);
+        for (int y = 0; y < 110; y++)
+            Array.Copy(director, y * 300, single.Gray, (5 + y) * 370 + 35, 300);
+        window.Verify(ocr, new Frame(370, 160, new byte[370 * 160]), window.Render(single),
+            new Point(185, 137), "罗主任", 1, 0, new Rectangle(100, 67, 54, 27), 855, unreadableFirst: true);
+
         var band = Fixture("remaining.gray.gz", 70 * 256 * 40);
         var editor = new Frame(855, 100, new byte[855 * 100]);
         for (int y = 0; y < 40; y++)

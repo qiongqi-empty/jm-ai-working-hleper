@@ -78,7 +78,7 @@ public static class PopupReader
         Func<Rectangle, int, Reading>? reread = null)
     {
         var rows = new List<Candidate>();
-        var rechecks = new List<(int Index, string Original, Rectangle Area)>();
+        var rechecks = new List<(int Index, string Original, Rectangle Area, bool SingleUnreadable)>();
         var bounds = new Rectangle[popup.Rows.Length];
         bool han = target.All(c => c is >= '\u3400' and <= '\u9fff');
         double glyph = popup.Bounds.Width * (14.0 / 240);
@@ -146,7 +146,8 @@ public static class PopupReader
                     model.Length <= target.Length && model.All(c => c is >= '\u3400' and <= '\u9fff');
                 if ((unreadable || PromptGlyphs.MissingIndex(target, raw) >= 0) &&
                     prompt?.Contradicts(frame, ink, target) != true)
-                    rechecks.Add((rows.Count, unreadable ? "" : raw, area));
+                    rechecks.Add((rows.Count, unreadable ? "" : raw, area,
+                        popup.Rows.Length == 1 && unreadable && (model.Length == 0 || model == target)));
             }
             // Keep visibly different clipped outfits in the list. They
             // are not unreadable rows and cannot become the base name.
@@ -154,7 +155,7 @@ public static class PopupReader
                 (!clipped || ink.Width / glyph > target.Length + 2))) text = "";
             rows.Add(new(text, point, text.Length == 0 && !longer, visualReading));
         }
-        foreach (var (index, original, area) in rechecks)
+        foreach (var (index, original, area, singleUnreadable) in rechecks)
         {
             token.ThrowIfCancellationRequested();
             var ink = bounds[index];
@@ -168,6 +169,7 @@ public static class PopupReader
                 References.VisiblePrefix(row.Name) == null && bounds[i].Width > ink.Width + glyph * .65 &&
                 PromptGlyphs.SamePrefix(frame, ink, bounds[i], target.Length);
             });
+            bool conflict = false;
             if (!supported && reread != null)
             {
                 // Vary the white margin around the same unmodified row.
@@ -176,12 +178,20 @@ public static class PopupReader
                 {
                     token.ThrowIfCancellationRequested();
                     var vote = reread(area, pad);
-                    return vote.Confidence >= (target.Length <= 3 ? .90 : .82) && MarkerResolver.Clean(vote.Text) == target;
+                    string value = MarkerResolver.Clean(vote.Text);
+                    if (value.Length != 0 && value != target) conflict = true;
+                    return vote.Confidence >= (target.Length <= 3 ? .90 : .82) && value == target;
                 }
                 int first = (int)Math.Round(glyph * .25);
                 int second = Math.Max(first + 1, (int)Math.Round(glyph * .36));
-                supported = Confirms(first) && Confirms(second);
+                // Check both margins even if the first is empty, so either
+                // reading can veto a pixel-only recovery.
+                supported = Confirms(first) & Confirms(second);
             }
+            // A single row has no sibling to compare with. Require the entire
+            // pre-click name to be visible and every cell to match exactly.
+            if (!supported && singleUnreadable && !conflict && prompt?.Identical(frame, ink, target) == true)
+                supported = true;
             rows[index] = supported
                 ? new(target, rows[index].Center, VisualReading: original.Length == 0 ? "未读清" : original)
                 : new(original, rows[index].Center, true);

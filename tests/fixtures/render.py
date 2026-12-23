@@ -164,3 +164,23 @@ for size in (12, 14, 16, 17, 18, 20, 21):
         for token in ('@', '◎', '○', '国', ' '):
             bands.extend(prompt_band(size, weight, token))
 Path(__file__).with_name('remaining.gray.gz').write_bytes(gzip.compress(bands, mtime=0))
+
+# Single highlighted three-character result, no second row for corroboration.
+def director_menu(label):
+    menu = Image.new('L', (300, 110), 0)
+    draw = ImageDraw.Draw(menu)
+    draw.rounded_rectangle((0, 0, 299, 109), 19, 38)
+    draw.text((14, 26), '输入 “@” 引用素材', font=font, fill=108, anchor='lm')
+    draw.rounded_rectangle((5, 45, 294, 104), 15, 54)
+    draw.rounded_rectangle((15, 55, 54, 94), 10, 170)
+    face = ImageFont.truetype('/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc', 18, index=2)
+    draw.text((65, 75), label, font=face, fill=245, anchor='lm')
+    return menu.tobytes()
+
+Path(__file__).with_name('director.gray.gz').write_bytes(gzip.compress(director_menu('罗主任'), mtime=0))
+others = b''.join(director_menu(label) for label in ('罗主住', '罗任', '罗主任-冬装', '罗主任2', ''))
+face = ImageFont.truetype('/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc', 18, index=2)
+prompt = Image.new('L', (855, 60), 30)
+for x, text in [(10, '@'), (28, '罗主任'), (82, '：锁定人物')]:
+    ImageDraw.Draw(prompt).text((x, 30), text, font=face, fill=245, anchor='lm')
+Path(__file__).with_name('directorChecks.gray.gz').write_bytes(gzip.compress(others + prompt.tobytes(), mtime=0))

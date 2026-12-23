@@ -94,6 +94,9 @@ public sealed class PromptGlyphs
         return false;
     }
 
+    internal bool Identical(Frame frame, Rectangle ink, string target) =>
+        Compare(frame, ink, target, true) == true;
+
     internal bool Contradicts(Frame frame, Rectangle ink, string target) =>
         Compare(frame, ink, target, false) == false;
 

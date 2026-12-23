@@ -20,3 +20,4 @@ preview costumes 320x320
 # Size 18, Regular, with @. Record 40 of the 70 test rows, zero-based.
 gzip -dc remaining.gray.gz | { dd bs=10240 iflag=fullblock skip=40 count=1 status=none; cat >/dev/null; } |
     convert -size 256x40 -depth 8 gray:- -strip ../../docs/cases/remaining.png
+preview director 300x110

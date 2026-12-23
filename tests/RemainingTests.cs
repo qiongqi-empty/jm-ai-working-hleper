@@ -9,6 +9,7 @@ static class RemainingTests
 
     public static async Task Run(LocalOcr reader, Action<bool, string> check)
     {
+        await SingleRow(reader, check);
         using var bands = Open("remaining");
         int strict = 0, recovered = 0, rejected = 0;
         foreach (int size in new[] { 12, 14, 16, 17, 18, 20, 21 })
@@ -66,6 +67,59 @@ static class RemainingTests
             check(PopupSearch.Choice(wanted, rows, out _) == 0 && popup!.Rows[0].Contains(rows[0].Center),
                 $"public menu crop {second}s reads {wanted} and locates its click");
         }
+    }
+
+    static async Task SingleRow(LocalOcr reader, Action<bool, string> check)
+    {
+        const string name = "罗主任";
+        using var menu = Open("director");
+        using var others = Open("directorChecks");
+        Frame Tile(Stream source)
+        {
+            var f = new Frame(300, 110, new byte[300 * 110]);
+            source.ReadExactly(f.Gray);
+            return f;
+        }
+        var original = Tile(menu);
+        var wrong = Enumerable.Range(0, 5).Select(_ => Tile(others)).ToArray();
+        var before = new Frame(855, 60, new byte[855 * 60]);
+        others.ReadExactly(before.Gray);
+        var target = new Target(name, new(81, 30), 10) { BrowserText = false };
+        var proof = PromptGlyphs.Capture(before, before.Area, target);
+        check(proof != null, "capture the three characters before opening the single menu");
+        var scene = new Frame(370, 160, new byte[370 * 160]);
+        var empty = new Frame(370, 160, new byte[370 * 160]);
+        async Task<Candidate[]> Read(Frame tile, bool live = false, bool retry = false,
+            bool useProof = true, string? title = null, int conflictPad = -1)
+        {
+            for (int y = 0; y < 110; y++) Array.Copy(tile.Gray, y * 300, scene.Gray, (5 + y) * 370 + 35, 300);
+            var popup = scene.OpenedMenu(new(185, 137), empty, 855, out _)!;
+            if (popup?.Rows.Length != 1) throw new Exception("Expected one visible row for 罗主任");
+            return await PopupReader.Read(scene, popup, name,
+                r => live ? reader.Read(scene, r) : new Reading("", 0),
+                (_, _) => Task.FromResult<string?>(null), default, (_, _) => title, useProof ? proof : null,
+                (r, pad) => retry ? reader.Read(scene, r, pad) : pad == conflictPad ? new Reading("罗主住", .99) : new Reading("", 0));
+        }
+        int Pick(Candidate[] rows) => PopupSearch.Choice(name, rows, out _);
+        var direct = await Read(original, live: true, retry: true, useProof: false);
+        check(Pick(direct) == 0, "125% single highlighted 罗主任 with real OCR");
+        var retry = await Read(original, retry: true, useProof: false);
+        check(Pick(retry) == 0, "real double recheck recovers 罗主任 without prompt evidence");
+        var recovered = await Read(original);
+        check(Pick(recovered) == 0 && recovered[0].VisualReading == "未读清" &&
+            new Rectangle(100, 67, 54, 27).Contains(recovered[0].Center),
+            "single unreadable 罗主任 with identical prompt glyphs selects the original");
+        check(Pick(await Read(original, useProof: false)) < 0, "no guess from sole unreadable candidate");
+        check(Pick(await Read(original, title: "罗主任-冬装")) < 0, "single menu full title veto");
+        check(Pick(await Read(original, conflictPad: 4)) < 0 && Pick(await Read(original, conflictPad: 6)) < 0,
+            "either recheck can veto single-row image evidence");
+        foreach (var other in wrong)
+            check(Pick(await Read(other)) < 0, "single menu rejects wrong, short, outfit, numbered or blank candidate");
+        long now = 0;
+        var result = await PopupSearch.Wait(name, () => Task.FromResult<Candidate[]?>(now < 1500 ?
+            recovered : [.. recovered, new(name, new(15, 30))]), default,
+            () => now, (ms, _) => { now += ms; return Task.CompletedTask; });
+        check(result.Candidates.Length == 0, "late duplicate cancels single unreadable candidate");
     }
 
     static async Task Unreadable(LocalOcr reader, Action<bool, string> check)
