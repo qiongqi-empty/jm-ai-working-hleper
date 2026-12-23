@@ -1,7 +1,7 @@
 {
   "schema": 1,
-  "version": "1.0.0",
-  "build": 1,
+  "version": "1.0.1",
+  "build": 2,
   "minAppBuild": 3000,
   "definitions": [
     {
@@ -12,7 +12,8 @@
       "hotkey": "F9",
       "trigger": "hotkey",
       "ignore": [
-        "上段尾帧"
+        "上段尾帧",
+        "注册人名"
       ],
       "flows": {
         "main": [
@@ -53,7 +54,8 @@
       "hotkey": "Ctrl+F8",
       "trigger": "enter",
       "ignore": [
-        "上段尾帧"
+        "上段尾帧",
+        "注册人名"
       ],
       "flows": {
         "main": [

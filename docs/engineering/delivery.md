@@ -13,7 +13,7 @@
 
 ## 只发工作流
 
-1. 编辑 [official.json](../../workflows/official.json)，修改定义、识别规则或组参数，更新顶层 version 和 build，保留兼容的 minAppBuild。初始构建为 1，下次可用 1.0.1 和 2。
+1. 编辑 [official.json](../../workflows/official.json)，修改定义、识别规则或组参数，更新顶层 version 和 build，保留兼容的 minAppBuild。工作流 1.0.1 已使用构建 2，后续请核对该渠道的最高构建号。
 2. 执行 `dotnet run --project tests -c Release` 和 `python3 workflows/package.py`。也可从 GitHub Actions 的 Official workflows 获取产物。工作流变动单独构建 JSON，无需改软件版本或打软件标签。
 3. 上传 dist 下带版本的完整工作流 JSON，核对版本和构建号并填写更新说明。请勿上传 Actions 外层 ZIP、单个工作流示例或本机设置。下一次构建软件会自动内置仓库中的完整包。
 

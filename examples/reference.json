@@ -5,7 +5,7 @@
   "description": "识别画布中的 @名称：，逐项引用同名素材。",
   "hotkey": "F9",
   "trigger": "hotkey",
-  "ignore": ["上段尾帧"],
+  "ignore": ["上段尾帧", "注册人名"],
   "flows": {
     "main": [
       { "op": "scan" },

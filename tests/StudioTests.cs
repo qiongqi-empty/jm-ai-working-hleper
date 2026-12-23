@@ -7,6 +7,82 @@ using System.Text.Json;
 
 static class StudioTests
 {
+    private static void PromptAudit(Action<bool, string> check)
+    {
+        var story = new StoryProject();
+        var ignore = Library.BuiltIn().Ignore;
+        story.Parse("第七集.md", """
+            ## 素材清单与固定声明
+            | 编号 | `@注册人名` | @清单道具：样例 |
+            ```text
+            @清单样例：参考
+            ```
+            ## 段 01｜开场
+            @段前说明：无关
+            ```json
+            {"example":"@示例：说明"}
+            ```
+            ```
+            @无标签：无关
+            ```
+            ```text
+            @注册人名：模板
+            @上段尾帧：参考
+            @青禾·冬装：服装
+            前景@借书卡：参考，另见@借书卡：复用
+            @借书卡翻到最后一页，@青禾抬起头。
+            @借书卡落地，旁白：门开了。
+            @青禾站起。镜头：远景。
+            | `@注册人名` | 备注：模板 |
+            @没有冒号
+            @英文:说明
+            ＠全角：说明
+            ```
+            @段后备注：无关
+            ## 段 02
+            @纯说明：没有正文
+            ## 素材清单
+            ```text
+            @表格：不归入上一段
+            ```
+            ## 段 03
+              ``` TEXT
+            @青禾：人物
+              ```
+            ```text
+            @第二块：同段不重复导入
+            ```
+            ## 段 04
+            ```text
+            @未闭合：不要导入
+            """.ReplaceLineEndings("\r\n"));
+        check(story.Shots.Select(s => s.Key).SequenceEqual(["7-1", "7-3"]) && story.Warnings.Count == 3,
+            "import only complete text blocks attached to a segment");
+        var shot = story.Shots[0];
+        check(shot.Prompt.Contains("@借书卡翻到最后一页") && !shot.Prompt.Contains("无关") &&
+            shot.ReferenceNames(ignore).SequenceEqual(["青禾·冬装", "借书卡", "借书卡"]),
+            "preserve action prose but ignore bare at signs, templates and non-workflow markers");
+        story.Images.Add("人物/青禾-冬装.png");
+        story.Images.Add("道具/借书卡.jpg");
+        var audit = story.Audit(story.Shots, ignore);
+        check(audit.Length == 3 && audit.Where(x => x.Paths.Length == 0).Select(x => x.Name).SequenceEqual(["青禾"]),
+            "only real missing assets remain, deduplicate only for audit");
+        var edited = shot with { Prompt = "@注\u200b册人名：模板\n@含 空格：道具\n@甲：图 @甲：图\n@甲从车里走出" };
+        check(story.Audit([edited], [.. ignore, "含 空格"]).Single().Name == "甲" &&
+            edited.ReferenceNames(ignore).SequenceEqual(["含 空格", "甲", "甲"]),
+            "edited prompt and normalized workflow exclusions use the same parser");
+        var notes = new StoryProject();
+        notes.Parse("清单.txt", "第1段\n@清单：备注\n第2段\n```text\n  \n```\n第3段\n```markdown\n@示例：备注\n```");
+        check(notes.Shots.Count == 0 && notes.Warnings.Count == 3, "no raw fallback for missing, empty or non-text blocks");
+        var malformed = new StoryProject();
+        malformed.Parse("缺尾.md", "## 段 1\n```text\n@坏段：未闭合\n## 段 2\n```text\n@乙：人物\n```\n## 段 3\n```text\n@丙：人物\n```");
+        check(malformed.Shots.Single().Number == 3 && malformed.Warnings.Count == 1,
+            "a missing fence never joins two prompts, subsequent segments still load");
+        var wrapper = new StoryProject();
+        wrapper.Parse("示例.md", "````markdown\n## 段 1\n```text\n@示例：\n```\n````");
+        check(wrapper.Shots.Count == 0, "nested sample blocks cannot create segments");
+    }
+
     public static async Task Check(Action<bool, string> check)
     {
         var folder = Directory.CreateTempSubdirectory();
@@ -21,17 +97,18 @@ static class StudioTests
                     writer.Write(value);
                 }
                 Put("分镜词/ep10.md", "# 第十章\n## 段 02｜室内\n```text\n@甲：角色\n# 保留\n```\n## 段 01\n```text\n@乙·冬装：场景\n```");
-                Put("第一集.txt", "第一集\n第1段\n@丙：内容\n第2段\n无引用");
+                Put("第一集.txt", "第一集\n第1段\n```text\n@丙：内容\n```\n第2段\n```text\n无引用\n```");
                 Put("人物/乙-冬装.png", ""); Put("人物/甲-冬装.webp", "");
                 Put("道具/丙.jpg", ""); Put("备选/丙.jpg", ""); Put("../甲.jpg", "");
             }
             var story = StoryProject.Load(source);
             check(story.Shots.Select(s => s.Key).SequenceEqual(["1-1", "1-2", "10-1", "10-2"]) &&
-                story.Shots.Last().Prompt == "@甲：角色\n# 保留", "mixed ZIP, numeric ordering, plain text and verbatim code block");
+                story.Shots.Last().Prompt == "@甲：角色\n# 保留", "mixed ZIP, numeric ordering and verbatim text blocks");
             check(story.Match("甲").Paths.Length == 0 && story.Match("乙·冬装").Paths.Length == 1 &&
                 story.Match("丙").Paths.Length == 2, "detect missing, duplicate and separator asset variants");
             story.Images.Add("甲_智能超清 4K.png");
-            check(story.Match("甲").Paths.Length == 1 && StoryProject.Mentions("@甲：场景 @乙 @丙:人物").SequenceEqual(["甲", "乙", "丙"]), "full export and inline markers");
+            check(story.Match("甲").Paths.Length == 1, "full export matches a base name");
+            PromptAudit(check);
             var original = story.Shots[0];
             story.Done.Add(original.ProgressKey);
             var resumed = JsonSerializer.Deserialize<StoryProject>(JsonSerializer.Serialize(story))!;
