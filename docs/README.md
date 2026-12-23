@@ -2,6 +2,8 @@
 
 | 读者 | 内容 |
 | --- | --- |
+| 分镜与素材 | [按集建节点与续做](user/studio.md) |
+| 后台维护 | [公告与独立更新](engineering/delivery.md) |
 | 批量创作者 | [安装、操作与排障](user/guide.md) |
 | 测试与反馈 | [真实菜单裁片、重建案例及预期行为](cases/README.md) |
 | 产品维护者 | [初始需求、录屏证据与首版边界](product/requirements.md) |

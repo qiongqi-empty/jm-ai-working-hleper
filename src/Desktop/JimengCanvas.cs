@@ -3,7 +3,7 @@ using Assistant.Core;
 
 namespace Assistant;
 
-internal sealed class JimengCanvas : ICanvas
+internal sealed partial class JimengCanvas : IEpisodeCanvas
 {
     private readonly nint handle;
     private readonly Rectangle window;

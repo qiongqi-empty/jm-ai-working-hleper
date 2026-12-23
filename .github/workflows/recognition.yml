@@ -5,6 +5,8 @@ on:
       - 'src/**'
       - 'tests/**'
       - 'examples/**'
+      - 'workflows/**'
+      - 'hub.json'
       - 'Directory.Build.props'
       - '.github/workflows/recognition.yml'
 

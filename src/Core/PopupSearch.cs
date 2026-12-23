@@ -11,7 +11,7 @@ public static class PopupSearch
     public const int DefaultTimeoutSeconds = 3;
     public const int MaxTimeoutSeconds = 60;
     public static bool ValidTimeout(int seconds) => seconds is >= 1 and <= MaxTimeoutSeconds;
-    private const int IntervalMs = 120;
+    private static int IntervalMs => RecognitionPolicy.Current.PollMs;
 
     public static string Describe(Candidate[] rows)
     {
@@ -95,7 +95,7 @@ public static class PopupSearch
                         long elapsed = milliseconds();
                         if (previous != current || previousRows == null || !previousRows.SequenceEqual(rows))
                             unchangedSince = elapsed;
-                        else if (timeoutMs >= 2000 && elapsed >= 2000 && elapsed - unchangedSince >= 600 &&
+                        else if (timeoutMs >= 2000 && elapsed >= 2000 && elapsed - unchangedSince >= RecognitionPolicy.Current.StableMs &&
                             (remaining <= 0 || (!current.Nearest && !References.SeparatorVariant(name, current.Name)))) return new(rows);
                     }
                     else if (remaining <= 0 || previous == current) return new(rows);

@@ -1,9 +1,11 @@
 # 使用 AI工作助手
 
+批量导入、缺图检查、同排节点偏移、停止与续做请看 [按集创建视频节点](studio.md)。
+
 ## 首次安装
 
 1. 准备 Windows 10 2004 或更新版本、Windows 11，x64 处理器。建议使用简体中文版 Edge 或 Chrome 。内置中文模型在本机运行，Windows 简体中文 OCR 可补充识别。安装包内含 .NET 运行环境。
-2. 从 [GitHub Releases](https://github.com/qiongqi-empty/jm-ai-working-hleper/releases/latest) 下载带有版本号的安装程序，例如 `AIWorkAssistant-v0.2.11-Setup-x64.exe`。核对文件名、安装窗口和主窗口标题栏的版本是否一致。程序尚未签名，请先核对来源和 SHA256SUMS.txt。点击「下一步」进入目录选择页，默认使用 `%LOCALAPPDATA%\Programs\AIWorkAssistant`。可浏览或手填其他磁盘上的空目录，例如 `D:\Apps\AIWorkAssistant`，确认后点击「安装」。同目录升级直接覆盖；换盘时请先退出并卸载旧版，保留个人配置，然后安装至新目录。
+2. 从 [GitHub Releases](https://github.com/qiongqi-empty/jm-ai-working-hleper/releases/latest) 下载带有版本号的安装程序，例如 `AIWorkAssistant-v0.3.0-Setup-x64.exe`。核对文件名、安装窗口和主窗口标题栏的版本是否一致。程序尚未签名，请先核对来源和 SHA256SUMS.txt。点击「下一步」进入目录选择页，默认使用 `%LOCALAPPDATA%\Programs\AIWorkAssistant`。可浏览或手填其他磁盘上的空目录，例如 `D:\Apps\AIWorkAssistant`，确认后点击「安装」。同目录升级直接覆盖；换盘时请先退出并卸载旧版，保留个人配置，然后安装至新目录。
 3. 从桌面或开始菜单打开程序。首次使用建议在可丢弃的画布副本里测试，保留原提示词。
 
 ## 全自动引用
@@ -72,7 +74,7 @@
 - 在框内按回车、退格或 Delete，保存后该项为无快捷键。两项可分别留空。开关键为空仍能用主页开关，运行键为空时可用全自动或进入画布时触发，手动模式不会接收快捷键。未启用的工作流不注册按键。
 - 支持 F1 至 F12、方向键等，组合可以加入 Ctrl、Alt、Shift、Win。字母、数字和空格须搭配 Ctrl、Alt 或 Win，以免影响日常输入。Windows 和其他软件可能占用部分组合。冲突时运行记录会说明哪个按键未绑定，请重新设置。
 - 设置里的「每次进入即梦画布时自动运行一次」仍保留。选择该项会关闭全自动。只在了解流程行为后开启，默认引用流程使用手动触发。
-- 从开始菜单「AI工作助手 → 示例工作流」找到 `check.json`，使用「导入工作流」添加只统计的示例。打开它后切回画布，查看统计结果。点「管理工作流」可移除导入项。内置项可关闭。
+- 安装后已有只统计的「检查待引用素材」。打开它后切回画布，查看统计结果。点「管理工作流」可移除导入项。内置项可关闭。
 - 运行记录仅保存在本次会话，最多 100 条，可能包含素材名和候选名称。配置在 `%LOCALAPPDATA%\AIWorkAssistant\Data\workflows.json`。升级和卸载前请退出程序。在 Windows 应用列表中卸载，个人设置保留。如需重置，退出后备份并移走配置文件。
 
 ## 常见情况

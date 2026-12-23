@@ -21,7 +21,7 @@ public interface ICanvas
 }
 
 public sealed class Runner(Workflow workflow, ICanvas canvas, Action<string> progress, CancellationToken token, Observation? expected = null,
-    int popupTimeoutSeconds = PopupSearch.DefaultTimeoutSeconds)
+    int popupTimeoutSeconds = PopupSearch.DefaultTimeoutSeconds, string[]? scriptNames = null)
 {
     public bool AllReplaced => successes > 0 && skipped == 0 && pending is { Count: 0 } && scanIssue == null;
     private readonly string[] ignored = workflow.Ignore.Select(MarkerResolver.Clean).ToArray();
@@ -182,8 +182,9 @@ public sealed class Runner(Workflow workflow, ICanvas canvas, Action<string> pro
                             break;
                         }
                         int rank = References.Rank(current.Name, candidate.Name);
-                        if (rank is 1 or 2 or References.SeparatorMatch && targets.Any(t => t.Name != current.Name &&
-                            References.CouldReferTo(t.Name, candidate.Name)))
+                        if (rank is 1 or 2 or References.SeparatorMatch &&
+                            (targets.Any(t => t.Name != current.Name && References.CouldReferTo(t.Name, candidate.Name)) ||
+                             scriptNames?.Any(n => n != current.Name && References.CouldReferTo(n, candidate.Name)) == true))
                         {
                             Skip(rank switch
                             {
@@ -223,9 +224,9 @@ public sealed class Runner(Workflow workflow, ICanvas canvas, Action<string> pro
                         progress($"已点击第 {index + 1} 行「{menu[index].Name}」，正在核对引用。");
                         // Slow rendering may leave the old text visible after a
                         // click. Re-read only, never submit the same click twice.
-                        for (int attempt = 0; attempt < 4; attempt++)
+                        for (int attempt = 0; attempt < RecognitionPolicy.Current.ConfirmAttempts; attempt++)
                         {
-                            if (attempt > 0) await Task.Delay(250, token);
+                            if (attempt > 0) await Task.Delay(RecognitionPolicy.Current.ConfirmDelayMs, token);
                             var remaining = await canvas.Scan(workflow.Ignore);
                             if (canvas.Unreadable.Count > unreadableBefore ||
                                 remaining.Count(t => t.Name == current.Name ||
