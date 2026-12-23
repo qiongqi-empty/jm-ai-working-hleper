@@ -229,14 +229,14 @@ public sealed partial class Frame(int width, int height, byte[] gray)
         return null;
     }
 
-    public Rectangle InkBounds(Rectangle region)
+    public Rectangle InkBounds(Rectangle region, byte threshold = 125)
     {
         if (!Area.Contains(region)) return Rectangle.Empty;
         int top = region.Bottom, bottom = region.Top, left = region.Right, right = region.Left;
         for (int y = region.Top; y < region.Bottom; y++)
             for (int x = region.Left; x < region.Right; x++)
             {
-                if (gray[y * width + x] < 125) continue;
+                if (gray[y * width + x] < threshold) continue;
                 left = Math.Min(left, x); right = Math.Max(right, x + 1);
                 top = Math.Min(top, y); bottom = Math.Max(bottom, y + 1);
             }

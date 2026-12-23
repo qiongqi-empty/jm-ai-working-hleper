@@ -1,6 +1,7 @@
-"""Regenerate a synthetic popup with a suffix before the exact name (Pillow)."""
+"""Regenerate synthetic popups and paired Chinese glyph fixtures (Pillow)."""
 from pathlib import Path
-from PIL import Image, ImageDraw, ImageFont
+from PIL import Image, ImageDraw, ImageFont, ImageFilter
+from io import BytesIO
 import gzip
 
 font = ImageFont.truetype('/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc', 14, index=2)
@@ -61,3 +62,44 @@ for i, label in enumerate(['柳如烟_慈善晚宴高定礼服…', '柳如烟_�
     draw.rounded_rectangle((52,y-16,83,y+15), 8, 150)
     draw.text((92,y), label, fill=245, font=font, anchor='lm')
 Path(__file__).with_name('costumes.gray.gz').write_bytes(gzip.compress(image.tobytes(),mtime=0))
+
+# Paired name crops. Compression and resampling can change a single OCR
+# character even at high confidence. Only generated pixels are stored.
+
+def label_image(text, size, weight, blur=0, scale=1):
+    face = ImageFont.truetype(f'/usr/share/fonts/opentype/noto/NotoSansCJK-{weight}.ttc', size, index=2)
+    tile = Image.new('L', (240, 40), 38)
+    ImageDraw.Draw(tile).text((5, 18), text, font=face, fill=235, anchor='lm')
+    tile = tile.resize((int(240*scale), int(40*scale))).resize(tile.size)
+    output = BytesIO()
+    tile.filter(ImageFilter.GaussianBlur(blur)).save(output, 'JPEG', quality=80)
+    return Image.open(output).crop((0, 0, 128, 32))
+
+fisher = '抱娃的渔民媳妇'
+matrix = bytearray()
+for size in range(11, 17):
+    for weight in ('Regular', 'Bold'):
+        for blur in (0, .4, .65, .8):
+            for scale in (1, .88, .72):
+                for label in (fisher, '抱娃的渔民娘妇'):
+                    matrix.extend(label_image(label, size, weight, blur, scale).tobytes())
+Path(__file__).with_name('glyphs.gray.gz').write_bytes(gzip.compress(matrix, mtime=0))
+
+image = Image.new('L', (320, 240), 12)
+draw = ImageDraw.Draw(image)
+draw.rounded_rectangle((40, 20, 279, 159), 15, 38)
+draw.text((52, 41), '输入 “@” 引用素材', font=small, fill=108, anchor='lm')
+for y in (80, 132):
+    draw.rounded_rectangle((52, y-16, 83, y+15), 8, 150)
+image.paste(label_image(fisher, 14, 'Regular', .65, .88), (88, 62))
+draw.text((93, 132), fisher + '-冬装', font=font, fill=245, anchor='lm')
+Path(__file__).with_name('fisher.gray.gz').write_bytes(gzip.compress(image.tobytes(), mtime=0))
+
+# Minimal stroke differences in short names, independent of OCR.
+pairs = bytearray()
+for size in (11, 14, 16, 18):
+    for weight in ('Regular', 'Bold'):
+        for group in ('未末', '土士', '日目', '千干', '己已', '白百', '渔鱼', '媳娘', '娃姓', '天夫'):
+            for ch in group:
+                pairs.extend(label_image('林' + ch + '清', size, weight).tobytes())
+Path(__file__).with_name('strokes.gray.gz').write_bytes(gzip.compress(pairs, mtime=0))

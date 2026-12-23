@@ -129,6 +129,7 @@ internal sealed class JimengCanvas : ICanvas
         editor = beforeOpen.Editor();
         anchor = beforeOpen.PopupAnchor(item, editor);
         if (beforeOpen.Menu(anchor) != null) throw new InvalidOperationException("请先关闭已有的素材弹窗。");
+        var prompt = PromptGlyphs.Capture(beforeOpen, editor, item);
         // Only check the text immediately left of the caret, avoiding its blink.
         await Click(caret, new(caret.X - 22, caret.Y - 6, 20, 12));
         string? locationIssue = null;
@@ -144,7 +145,7 @@ internal sealed class JimengCanvas : ICanvas
             }
             locationIssue = null;
             snapshot = after;
-            return await Recognition.Labels(after, popup, window.Location, item.Name, WarnOnce, token);
+            return await Recognition.Labels(after, popup, window.Location, item.Name, prompt, WarnOnce, token);
         }, token);
         if (result.Candidates.Length == 0 && locationIssue != null)
             return new([], locationIssue);
