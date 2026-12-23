@@ -86,16 +86,16 @@ public partial class MainWindow : Window
         else Log($"{reference.ToggleKey} 已被占用，全自动开关键未绑定。仍可使用主页开关。");
     }
 
-    private void Apply()
+    private void Apply(bool preserveForeground = false, bool saved = false)
     {
         generation++;
         gate = new();
         watchIssue = null;
         timer.Interval = TimeSpan.FromSeconds(entries.Any(e => e.Continuous && e.Enabled) ? 1.5 : 3);
-        active = 0;
+        if (!preserveForeground) active = 0;
         BindKeys();
         Render();
-        try { Library.Save(entries); }
+        try { if (!saved) Library.Save(entries); }
         catch (Exception ex) { Log($"设置未能保存到磁盘。{ex.Message}"); }
         Status.Text = entries.Any(e => e.Enabled) ? "正在查找即梦 AI 画布…" : "工作流未启用";
         Hint.Text = entries.Any(e => e.Enabled) ? "保持画布在前台，确保输入框和地址栏可见。" : "打开下方开关，助手将自动查找即梦 AI 画布。";
@@ -193,10 +193,12 @@ public partial class MainWindow : Window
         ImportButton.IsEnabled = Manage.IsEnabled = false;
         Log(Status.Text);
         JimengCanvas? started = null;
+        Runner? runner = null;
+        var original = Native.GetForegroundWindow();
+        var initialGate = gate;
         try
         {
-            var original = Native.GetForegroundWindow();
-            var (message, complete) = await Task.Run(async () =>
+            var message = await Task.Run(async () =>
             {
                 for (int i = 0; i < 20 && new[] { 16, 17, 18, 91, 92 }.Any(k => Native.GetAsyncKeyState(k) < 0); i++)
                     await Task.Delay(50, source.Token);
@@ -205,10 +207,9 @@ public partial class MainWindow : Window
                 var canvas = started = new JimengCanvas(source.Token, Report, expected != null);
                 if (expected != null && (expected.Window != original || expected.Url != canvas.Url))
                     throw new OperationCanceledException();
-                var runner = new Runner(entry.Definition, canvas, Report, source.Token, expected, entry.PopupTimeoutSeconds);
-                return (await runner.Run(), runner.AllReplaced);
+                runner = new Runner(entry.Definition, canvas, Report, source.Token, expected, entry.PopupTimeoutSeconds);
+                return await runner.Run();
             });
-            if (entry.Continuous && complete) gate = new();
             Log(message);
             Status.Text = message;
             Notify(message);
@@ -225,6 +226,13 @@ public partial class MainWindow : Window
         catch (Exception ex) { Log(ex.Message); Notify(ex.Message); Status.Text = "本次运行已停止，请查看运行记录"; }
         finally
         {
+            if (entry.Continuous && initialGate == gate)
+            {
+                if (started != null && runner?.Remaining(original, started.Url) is { } remaining)
+                    gate.Record(remaining);
+                else if (source.IsCancellationRequested && expected == null)
+                    gate.StopBeforeScan(original);
+            }
             running = null;
             Hint.Text = "识别在本机完成，运行记录仅保留在当前会话中。";
             Stop.Visibility = Visibility.Collapsed;
@@ -280,7 +288,7 @@ public partial class MainWindow : Window
             notice = new Notice(message, 1.3);
             notice.Show();
         }
-        Apply();
+        Apply(preserveForeground: true);
     }
 
     private void Configure(object sender, RoutedEventArgs e)
@@ -310,9 +318,11 @@ public partial class MainWindow : Window
             var w = Workflow.Parse(File.ReadAllText(picker.FileName));
             if (entries.Any(t => t.Definition.Id == w.Id || t.Definition.Name == w.Name))
                 throw new InvalidDataException("已存在同名或相同 ID 的工作流。");
-            entries.Add(new(w, w.Hotkey, false, w.Trigger == "enter"));
+            var imported = new Entry(w, w.Hotkey, false, w.Trigger == "enter");
+            Library.Save([.. entries, imported]);
+            entries.Add(imported);
             Log($"已导入「{w.Name}」，默认关闭。");
-            Apply();
+            Apply(saved: true);
         }
         catch (Exception ex) { MessageBox.Show(this, ex.Message, "导入失败"); }
         finally { dialog = false; }

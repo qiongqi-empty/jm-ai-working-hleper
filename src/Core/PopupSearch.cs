@@ -31,16 +31,15 @@ public static class PopupSearch
             // Another truncated row can hide the literal name. A visible
             // different outfit, however, does not make this row ambiguous.
             if (rows.Any(r => References.VisiblePrefix(r.Name) is { } stem &&
-                (name.StartsWith(stem, StringComparison.Ordinal) ||
-                 rows[index].Name.StartsWith(stem, StringComparison.Ordinal))))
+                References.SharesPrefix(name, stem)))
                 uncertain = true;
         }
         if (index >= 0 && References.Rank(name, rows[index].Name) == 1)
         {
             string visible = References.VisiblePrefix(rows[index].Name)!;
             if (rows.Where((_, i) => i != index).Any(r =>
-                r.Name.StartsWith(visible, StringComparison.Ordinal) ||
-                (References.VisiblePrefix(r.Name) is { } other && visible.StartsWith(other, StringComparison.Ordinal))))
+                References.SharesPrefix(r.Name, visible) ||
+                (References.VisiblePrefix(r.Name) is { } other && References.SharesPrefix(visible, other))))
                 uncertain = true;
         }
         return uncertain ? -1 : index;

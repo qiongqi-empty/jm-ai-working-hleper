@@ -1,0 +1,31 @@
+name: OCR regression
+on:
+  pull_request:
+    paths:
+      - 'src/**'
+      - 'tests/**'
+      - 'examples/**'
+      - 'Directory.Build.props'
+      - '.github/workflows/recognition.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  recognition:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+      - name: Check matching, recovery and automation
+        run: dotnet run --project tests -c Release
+      - name: Exercise the OCR model on 560 generated images
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y fonts-noto-cjk python3-pil
+          /usr/bin/python3 tests/fixtures/separators.py

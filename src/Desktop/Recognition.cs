@@ -155,30 +155,30 @@ internal static class Recognition
             return null;
         }
 
-        var targets = await MarkerResolver.Combine(ranges, markers, ReadMarker, ignore, unreadable);
+        var targets = await MarkerResolver.Combine(ranges, markers, ReadMarker, [], unreadable);
         token.ThrowIfCancellationRequested();
         for (int i = 0; i < targets.Length; i++)
             if (browserPoints.Contains(targets[i].Caret)) targets[i] = targets[i] with { BrowserText = true };
         // A provider may expose only the focused paragraph. Do not
         // treat one accessible hit as proof the entire editor was read.
-        if (ranges.Count > 0 && markers.Length > 1 && markers.All(m => ranges.Any(m.Near))) return targets;
+        List<Target> inline = [];
+        Target[] Finish() => MarkerResolver.MergeInline(targets, markers, inline, ignore, box.Width);
         engine ??= Chinese();
-        if (engine == null) return targets;
+        if (engine == null) return Finish();
         // Preserve full-panel OCR for markers that occur mid-sentence.
         int scale = Math.Min(3, ((int)OcrEngine.MaxImageDimension - 2 * Margin) / Math.Max(box.Width, box.Height));
-        if (scale < 1) return targets;
+        if (scale < 1) return Finish();
         OcrResult result;
         try { result = await Read(engine, frame, box, scale); }
         catch (Exception ex) when (ex is InvalidOperationException or COMException or ArgumentException)
         {
             warning("系统整段识别不可用，保留逐行识别结果。");
-            return targets;
+            return Finish();
         }
-        var list = targets.ToList();
         foreach (var line in result.Lines)
         {
             var text = string.Concat(line.Words.Select(w => w.Text));
-            foreach (var (name, offset) in References.Parse(text, ignore))
+            foreach (var (name, offset) in References.Parse(text, []))
             {
                 int colon = offset + 1 + name.Length;
                 foreach (var word in line.Words)
@@ -189,16 +189,13 @@ internal static class Recognition
                     // its cell. If included in a word, use the last glyph edge.
                     int x = (int)Math.Round((r.Left - Margin + r.Width * colon / word.Text.Length) / scale) + box.Left;
                     int y = (int)Math.Round((r.Top - Margin + r.Height / 2) / scale) + box.Top;
-                    if (frame.BeforeColon(new(x, y), r.Height / scale) is { } point && box.Contains(point) &&
-                        !markers.Any(m => m.Near(new Target(name, point))) &&
-                        !list.Any(t => Math.Abs(t.Caret.Y - point.Y) < box.Width / 80 &&
-                                       Math.Abs(t.Caret.X - point.X) < box.Width / 45))
-                        list.Add(new(name, point));
+                    if (frame.BeforeColon(new(x, y), r.Height / scale) is { } point && box.Contains(point))
+                        inline.Add(new(name, point));
                     break;
                 }
             }
         }
-        return list.OrderBy(t => t.Caret.Y).ThenBy(t => t.Caret.X).ToArray();
+        return Finish();
     }
 
     private static readonly Lazy<LocalOcr> Model = new(() => new LocalOcr());

@@ -12,6 +12,21 @@ public sealed class ContinuousGate
 {
     private Observation? previous, attempted;
 
+    private nint stoppedBeforeScan;
+
+    public void Record(Observation remaining)
+    {
+        previous = null;
+        stoppedBeforeScan = 0;
+        attempted = remaining;
+    }
+
+    public void StopBeforeScan(nint window)
+    {
+        previous = null;
+        stoppedBeforeScan = window;
+    }
+
     public void Pause() => previous = null;
 
     public bool Observe(Observation next)
@@ -19,6 +34,12 @@ public sealed class ContinuousGate
         var last = previous;
         previous = next;
         if (last == null || !next.Same(last)) return false;
+        if (stoppedBeforeScan != 0)
+        {
+            bool sameWindow = next.Window == stoppedBeforeScan;
+            stoppedBeforeScan = 0;
+            if (sameWindow) attempted = next;
+        }
         if (next.Names.Length == 0 && next.Unreadable == 0)
         {
             attempted = null;

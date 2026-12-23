@@ -100,6 +100,7 @@ Check(!Shortcuts.Valid("Ctrl+Ctrl+K") && !Shortcuts.Valid("Alt+F4") && !Shortcut
     !Shortcuts.Valid("A") && !Shortcuts.Valid("Shift+A"), "reject reserved and accidental typing shortcuts");
 var source = File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "reference.json"));
 var workflow = Workflow.Parse(source);
+await BatchTests.Run(workflow, Check);
 Check(Workflow.Parse(source.Replace("F9", "")).Hotkey == "", "import workflow without key");
 Check(Workflow.Parse(source.Replace("F9", "Alt+Shift+P")).Hotkey == "Alt+Shift+P", "import three-key workflow");
 var check = Workflow.Parse(File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "check.json")));
@@ -539,6 +540,7 @@ static Frame Resize(Frame f, double factor)
 sealed class FakeCanvas(params string[] names) : ICanvas
 {
     public List<string> Picked = [];
+    public Func<string, Candidate[]>? OverrideMenu;
     public List<int> Opened = [];
     public int Dismissed;
     private int generation;
@@ -552,6 +554,7 @@ sealed class FakeCanvas(params string[] names) : ICanvas
         Timeouts.Add(timeoutSeconds);
         if (item.Caret.Y != generation) throw new Exception("stale point");
         Opened.Add(item.Caret.X);
+        if (OverrideMenu != null) return Task.FromResult(new MenuResult(OverrideMenu(item.Name)));
         if (item.Name == "超时") obscured = true;
         if (item.Name == "超时") return Task.FromResult(new MenuResult([], "未检测到素材弹窗"));
         if (item.Name == "林小姚")

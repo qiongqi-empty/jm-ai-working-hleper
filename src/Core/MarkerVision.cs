@@ -175,8 +175,11 @@ public sealed partial class Frame
 
 public static class MarkerResolver
 {
-    public static string Clean(string text) => text.Replace("\u200B", "").Replace("\uFEFF", "")
-        .Replace("\u2060", "").Replace("\u200E", "").Replace("\u200F", "");
+    public static string Clean(string text)
+    {
+        static bool Invisible(char c) => char.GetUnicodeCategory(c) == System.Globalization.UnicodeCategory.Format;
+        return text.Any(Invisible) ? new string(text.Where(c => !Invisible(c)).ToArray()) : text;
+    }
 
     // The visual bounds already confirm the punctuation. A text provider may
     // insert zero-width separators between the @, the label and the colon.
@@ -241,13 +244,14 @@ public static class MarkerResolver
     public static async Task<Target[]> Combine(IEnumerable<Target> ranges, IEnumerable<Marker> markers,
         Func<Marker, Task<string?>> readLabel, string[] ignore, Action<int>? unreadable = null)
     {
-        var targets = ranges.ToList();
+        var targets = ranges.Select(t => t with { Name = Clean(t.Name) })
+            .Where(t => References.Valid(t.Name)).ToList();
         int index = 0;
         foreach (var marker in markers)
         {
             index++;
             if (targets.Any(marker.Near)) continue;
-            string? name = await readLabel(marker);
+            string? name = await readLabel(marker) is { } raw ? Clean(raw) : null;
             if (string.IsNullOrWhiteSpace(name) || name.Contains('…') ||
                 !References.Parse("@" + name + "：", []).Any(m => m.Name == name))
             {
@@ -256,7 +260,26 @@ public static class MarkerResolver
             }
             targets.Add(new(name, marker.Caret, marker.AtX) { BrowserText = false });
         }
-        return targets.Where(t => !ignore.Contains(t.Name, StringComparer.Ordinal))
+        var excluded = ignore.Select(Clean).ToHashSet(StringComparer.Ordinal);
+        return targets.Where(t => !excluded.Contains(t.Name))
             .OrderBy(t => t.Caret.Y).ThenBy(t => t.Caret.X).ToArray();
+    }
+
+    // Merge before filtering ignored rows. Even an excluded browser range
+    // owns its position and must not reappear as a near-name OCR reading.
+    public static Target[] MergeInline(Target[] primary, Marker[] markers, IEnumerable<Target> inline,
+        string[] ignore, int editorWidth)
+    {
+        var all = primary.ToList();
+        foreach (var item in inline)
+        {
+            var target = item with { Name = Clean(item.Name) };
+            if (!References.Valid(target.Name) || markers.Any(m => m.Near(target)) ||
+                all.Any(t => Math.Abs(t.Caret.Y - target.Caret.Y) < editorWidth / 80 &&
+                             Math.Abs(t.Caret.X - target.Caret.X) < editorWidth / 45)) continue;
+            all.Add(target);
+        }
+        var excluded = ignore.Select(Clean).ToHashSet(StringComparer.Ordinal);
+        return all.Where(t => !excluded.Contains(t.Name)).OrderBy(t => t.Caret.Y).ThenBy(t => t.Caret.X).ToArray();
     }
 }
