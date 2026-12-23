@@ -3,6 +3,16 @@ using System.Text.Json;
 using Assistant.Core;
 using Assistant;
 
+if (args is ["--han-alphabet", var alphabet])
+{
+    CharacterStudy.Alphabet(alphabet);
+    return;
+}
+if (args is ["--han-scan", var directory])
+{
+    CharacterStudy.Scan(directory);
+    return;
+}
 if (args is ["--storyboards", var archive])
 {
     StoryboardTests.CheckArchive(archive);
@@ -223,6 +233,10 @@ Check(dotBatch.Picked.SequenceEqual(["陆沉舟冬装"]) && dotSummary.Contains(
 var dotConflict = new FakeCanvas("陆沉舟冬装", "陆沉舟·冬装");
 await new Runner(workflow, dotConflict, _ => { }, default).Run();
 Check(dotConflict.Dismissed == 1 && dotConflict.Picked.Count == 1, "distinct dot aliases in a batch cannot share a single asset");
+var similarBatch = new FakeCanvas("林小桃", "林小姚");
+await new Runner(workflow, similarBatch, _ => { }, default).Run();
+Check(similarBatch.Dismissed == 1 && similarBatch.Picked.SequenceEqual(["林小桃"]),
+    "a corrected row may not consume a different name from the same batch");
 var customBatch = new FakeCanvas("林知夏", "超时");
 var customLogs = new List<string>();
 var customSummary = await new Runner(workflow, customBatch, customLogs.Add, default, popupTimeoutSeconds: 7).Run();
@@ -301,6 +315,7 @@ using (var stream = new System.IO.Compression.GZipStream(compressed, System.IO.C
 using (var reader = new LocalOcr())
 {
     await StoryboardTests.Run(reader, Check);
+    await ReviewTests.Run(reader, Check);
     await RemainingTests.Run(reader, Check);
     await HoverTests.Run(reader, Check);
     await LongNames.Run(reader, Check);
@@ -531,6 +546,8 @@ sealed class FakeCanvas(params string[] names) : ICanvas
         Opened.Add(item.Caret.X);
         if (item.Name == "超时") obscured = true;
         if (item.Name == "超时") return Task.FromResult(new MenuResult([], "未检测到素材弹窗"));
+        if (item.Name == "林小姚")
+            return Task.FromResult(new MenuResult([new Candidate(item.Name, new(0, 0), VisualReading: "林小桃")]));
         string[] options = item.Name switch
         {
             "白沙湾村口晒谷场与村部办公室" or "白沙湾村口晒谷场与村部食堂" => ["白沙湾村口晒谷场与村部…"],

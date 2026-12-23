@@ -126,6 +126,10 @@ public static class PopupReader
                 if (References.VisiblePrefix(text) is { } prefix &&
                     (!clipped || Math.Abs(ink.Width / glyph - References.DisplayUnits(prefix) / 2.0 - 1) > 1.2))
                     text = "";
+                // An alternative OCR engine alone cannot resolve a
+                // confident single-character disagreement.
+                if (text == target && han && reading.Confidence >= .90 && PromptGlyphs.OneSubstitution(target, model))
+                    text = model;
                 if (text == target && han && PromptGlyphs.MissingIndex(target, model) >= 0 &&
                     ink.Width / glyph < target.Length - .65)
                     text = model;
@@ -142,17 +146,25 @@ public static class PopupReader
                 text.Length == 0 && model == target && reading.Confidence >= .82 &&
                 Math.Abs(ink.Width / glyph - 2) <= .35 && prompt?.Identical(frame, ink, target) == true)
                 (text, visualReading) = (target, "低置信度同名");
+            // A clear but incorrect transcription may have no matching
+            // sibling or prompt crop. Re-read the complete row and each
+            // disputed part before treating it as a visual match.
+            if (reread != null && visualReading == null && !clipped && !longer &&
+                string.IsNullOrWhiteSpace(full) && model != target && (text.Length == 0 || text == model) &&
+                prompt?.Contradicts(frame, ink, target) != true &&
+                CharacterReview.Confirm(target, model, area, ink, glyph, reread, token))
+                (text, visualReading) = (target, model);
             // A deleted character can leave every emitted token at 100%
             // confidence. The expected number of full cells must be visible.
             if (han && target.Length is >= 3 and <= 12 && !clipped && string.IsNullOrWhiteSpace(full) &&
                 Math.Abs(ink.Width / glyph - target.Length) <= .48)
             {
                 string raw = text.Length == 0 ? model : text;
-                bool unreadable = text.Length == 0 && !model.Contains('…') &&
+                bool unreadable = text.Length == 0 && !PromptGlyphs.OneSubstitution(target, model) && !model.Contains('…') &&
                     model.Length <= target.Length && model.All(c => c is >= '\u3400' and <= '\u9fff');
-                // A fully transcribed near-name needs a matching sibling.
-                // Unlike an omission, it may be a different, valid asset.
-                bool substitution = popup.Rows.Length > 1 && PromptGlyphs.OneSubstitution(target, text);
+                // If the independent crop could not verify a substitution,
+                // the actual pixels on another row may still corroborate it.
+                bool substitution = popup.Rows.Length > 1 && PromptGlyphs.OneSubstitution(target, raw);
                 if ((unreadable || substitution || PromptGlyphs.MissingIndex(target, raw) >= 0) &&
                     prompt?.Contradicts(frame, ink, target) != true)
                     rechecks.Add((rows.Count, unreadable ? "" : raw, area,

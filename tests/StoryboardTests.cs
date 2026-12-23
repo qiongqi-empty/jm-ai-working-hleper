@@ -41,10 +41,12 @@ static class StoryboardTests
             total += expected.Count;
         }
         if (total == 0) throw new InvalidDataException("No storyboard markers found");
-        int conflicts = 0;
+        int conflicts = 0, nearPairs = 0;
         foreach (var name in names)
         {
             string[] others = names.Where(n => n != name).ToArray();
+            nearPairs += others.Count(n => string.CompareOrdinal(n, name) < 0 && name.Length == n.Length &&
+                name.Zip(n).Count(pair => pair.First != pair.Second) == 1);
             if (References.Unique(name, others) >= 0) conflicts++;
             if (References.Unique(name, [.. others, name]) != others.Length)
                 throw new Exception("Exact match lost priority");
@@ -52,7 +54,7 @@ static class StoryboardTests
                 throw new Exception("Missing dot was not recovered");
         }
         Console.WriteLine($"Documents {docs}, blocks {blocks}, markers {total}, ignored {ignored}, " +
-            $"names {names.Count}, dotted {dotted}, other-name matches {conflicts}");
+            $"names {names.Count}, dotted {dotted}, one-character pairs {nearPairs}, other-name matches {conflicts}");
         if (conflicts > 0) throw new Exception("Potential name collisions");
     }
 

@@ -148,7 +148,16 @@ public sealed class Runner(Workflow workflow, ICanvas canvas, Action<string> pro
                             break;
                         }
                         if (menu[index].VisualReading is { } original)
+                        {
+                            if (targets.Any(t => t.Name != current.Name && References.Rank(t.Name, original) >= References.DotMatch))
+                            {
+                                Skip("候选初读与本批其他名称相符，无法排除近名素材");
+                                await canvas.Dismiss();
+                                menu = [];
+                                break;
+                            }
                             progress($"第 {index + 1} 行读作「{original}」，经本机复核匹配「{current.Name}」。");
+                        }
                         if (rank == References.DotMatch)
                             progress($"第 {index + 1} 行「{menu[index].Name}」与「{current.Name}」仅相差一个间隔号，已确认唯一匹配。");
                         if (rank == 1) progress($"仅有一个可见前缀匹配「{menu[index].Name}」，隐藏部分无法核实，请复核引用。");

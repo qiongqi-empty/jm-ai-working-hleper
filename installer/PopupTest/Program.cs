@@ -124,6 +124,9 @@ internal sealed class TestMenu : Form
         window.Verify(ocr, new Frame(370, 160, new byte[370 * 160]), window.Render(single),
             new Point(185, 137), "罗主任", 1, 0, new Rectangle(100, 67, 54, 27), 855, firstReading: new Reading("", 0));
 
+        window.Verify(ocr, new Frame(370, 160, new byte[370 * 160]), window.Render(single),
+            new Point(185, 137), "罗主任", 1, 0, new Rectangle(100, 67, 54, 27), 855, firstReading: new Reading("罗主住", .99));
+
         var dotted = Fixture("dotted.gray.gz", 300 * 110);
         for (int y = 0; y < 110; y++)
             Array.Copy(dotted, y * 300, single.Gray, (5 + y) * 370 + 35, 300);
