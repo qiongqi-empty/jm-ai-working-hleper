@@ -71,6 +71,22 @@ public sealed partial class Frame(int width, int height, byte[] gray)
         return Rectangle.FromLTRB(box.Left + pad, box.Top + pad, box.Right - pad, box.Bottom - box.Width * 7 / 100);
     }
 
+    // The list is centered on @, not the insertion point at the colon.
+    // The two can be hundreds of pixels apart on a long location name.
+    public Point PopupAnchor(Target item, Rectangle editor)
+    {
+        double font = editor.Width / 47.5;
+        int? x = item.AtX;
+        if (x == null || x < editor.Left || x >= item.Caret.X)
+        {
+            var marker = LeadingMarkers(editor).FirstOrDefault(m => m.Near(item));
+            x = marker == null
+                ? item.Caret.X - (int)Math.Round(font * (1 + References.DisplayUnits(item.Name) / 2.0))
+                : marker.Label.Left - (int)Math.Round(font);
+        }
+        return new(Math.Clamp(x.Value, editor.Left, editor.Right - 1), item.Caret.Y);
+    }
+
     public Popup? Menu(Point caret, bool requireInk = true) =>
         Menus(caret, requireInk, null).Take(2).ToArray() is [var popup] ? popup : null;
 
@@ -78,7 +94,15 @@ public sealed partial class Frame(int width, int height, byte[] gray)
     // the threshold mask. Remove unchanged pixels BEFORE finding components.
     // Only use the unfiltered mask if the popup shares its background color
     // with part of the canvas and the difference mask could not isolate it.
-    public Popup? OpenedMenu(Point caret, Frame before, int editorWidth, out string? issue)
+    public Popup? OpenedMenu(Point caret, Frame before, int editorWidth, out string? issue) =>
+        Locate(caret, before, editorWidth, out issue, false);
+
+    // Cleanup can recognize a heading on a spinner, a partially loaded menu
+    // or a custom-height list. These bounds must never be used for selection.
+    public Rectangle? Overlay(Point anchor, Frame before, int editorWidth) =>
+        Locate(anchor, before, editorWidth, out _, true)?.Bounds;
+
+    private Popup? Locate(Point caret, Frame before, int editorWidth, out string? issue, bool cleanup)
     {
         issue = null;
         if (before.Area != Area || editorWidth <= 0) return null;
@@ -87,10 +111,10 @@ public sealed partial class Frame(int width, int height, byte[] gray)
         foreach (int threshold in new[] { 1, 7, 0 })
         {
             Popup? found = null;
-            foreach (var menu in Menus(caret, false, threshold == 0 ? null : before, threshold))
+            foreach (var menu in Menus(caret, false, threshold == 0 ? null : before, threshold, cleanup))
             {
                 var box = menu.Bounds;
-                if (Math.Abs(box.Width - editorWidth * (240.0 / 666)) > box.Width * .10 ||
+                if (Math.Abs(box.Width - editorWidth * (240.0 / 666)) > box.Width * (cleanup ? .20 : .10) ||
                     !NewHeader(before, box))
                 {
                     issue = $"附近的 {box.Width}×{box.Height} 区域与素材弹窗的宽度或标题不符，请移开遮挡";
@@ -98,6 +122,7 @@ public sealed partial class Frame(int width, int height, byte[] gray)
                 }
                 if (found != null)
                 {
+                    if (cleanup) throw new InvalidOperationException("多个弹窗同时遮挡提示词，无法安全收起，请手动关闭后重试。");
                     issue = "检测到多个可能的素材弹窗，无法确认点击位置";
                     return null;
                 }
@@ -133,7 +158,7 @@ public sealed partial class Frame(int width, int height, byte[] gray)
             changed > count * .12;
     }
 
-    private IEnumerable<Popup> Menus(Point caret, bool requireInk, Frame? before, int threshold = 0)
+    private IEnumerable<Popup> Menus(Point caret, bool requireInk, Frame? before, int threshold = 0, bool cleanup = false)
     {
         var nearby = new Rectangle(caret.X - 800, caret.Y - 1200, 1600, 2400);
         foreach (var blob in Components(35, 68, nearby, before, threshold))
@@ -154,10 +179,15 @@ public sealed partial class Frame(int width, int height, byte[] gray)
                 blob.Y + Array.FindLastIndex(ys, n => n > blob.Width * .48) + 1);
             double s = box.Width / 240.0;
             if (s < .55 || s > 3 || caret.X < box.Left || caret.X > box.Right) continue;
+            int gap = Math.Max(box.Top - caret.Y, caret.Y - box.Bottom);
+            if (gap < 0 || gap > (cleanup ? 75 : 50) * s || !Area.Contains(box)) continue;
+            if (cleanup)
+            {
+                if (box.Height >= 36 * s && box.Height <= 700 * s) yield return new(box, []);
+                continue;
+            }
             int rows = (int)Math.Round((box.Height / s - 36) / 52);
             if (rows is < 1 or > 12 || Math.Abs(box.Height / s - 36 - rows * 52) > 12) continue;
-            int gap = Math.Max(box.Top - caret.Y, caret.Y - box.Bottom);
-            if (gap < 0 || gap > 50 * s || !Area.Contains(box)) continue;
             var labels = Enumerable.Range(0, rows).Select(i => new Rectangle(
                 box.X + (int)(48 * s), box.Y + (int)((41 + 52 * i) * s),
                 (int)(184 * s), (int)(38 * s))).ToArray();

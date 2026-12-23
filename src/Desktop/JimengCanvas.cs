@@ -19,8 +19,9 @@ internal sealed class JimengCanvas : ICanvas
     private Frame? snapshot;
     private Popup? popup;
     private Frame? beforeOpen;
-    private int editorWidth;
-    private Point caret;
+    private Rectangle editor;
+    private Point caret, anchor;
+    private bool checkLateOverlay;
 
     internal JimengCanvas(CancellationToken cancellation, Action<string> report, bool monitor = false)
     {
@@ -47,7 +48,7 @@ internal sealed class JimengCanvas : ICanvas
             throw new InvalidOperationException("前台窗口、页面或位置已改变。请将即梦画布放回前台再试。");
     }
 
-    private async Task Click(Point target, Rectangle check)
+    private async Task Click(Point target, Rectangle check, Func<Frame, bool>? stillValid = null)
     {
         Guard();
         Point screen = new(target.X + window.X, target.Y + window.Y);
@@ -55,7 +56,12 @@ internal sealed class JimengCanvas : ICanvas
         {
             Guard();
             bool covered = Native.GetAncestor(Native.WindowFromPoint(screen), 2) != handle;
-            if (!covered && snapshot != null && snapshot.Stable(Recognition.Capture(window), check)) break;
+            if (!covered && snapshot != null)
+            {
+                var now = Recognition.Capture(window);
+                if (stillValid != null && !stillValid(now)) return;
+                if (snapshot.Stable(now, check)) break;
+            }
             if (attempt >= 4) throw new InvalidOperationException(covered
                 ? "点击位置被其他窗口遮挡，请移开录屏浮条或悬浮窗。"
                 : "点击位置连续多帧发生变化。请等页面停止滚动，检查录屏标记是否覆盖文字。");
@@ -83,6 +89,13 @@ internal sealed class JimengCanvas : ICanvas
 
     public async Task<Target[]> Scan(string[] ignore)
     {
+        if (checkLateOverlay && beforeOpen != null)
+        {
+            Guard();
+            if (Recognition.Capture(window).Overlay(anchor, beforeOpen, editor.Width) != null)
+                await Dismiss();
+            checkLateOverlay = false;
+        }
         for (int attempt = 0; ; attempt++)
         {
             Guard();
@@ -112,9 +125,10 @@ internal sealed class JimengCanvas : ICanvas
     public async Task<MenuResult> Open(Target item)
     {
         caret = item.Caret;
-        if (snapshot!.Menu(caret) != null) throw new InvalidOperationException("请先关闭已有的素材弹窗。");
-        beforeOpen = snapshot;
-        editorWidth = beforeOpen.Editor().Width;
+        beforeOpen = snapshot!;
+        editor = beforeOpen.Editor();
+        anchor = beforeOpen.PopupAnchor(item, editor);
+        if (beforeOpen.Menu(anchor) != null) throw new InvalidOperationException("请先关闭已有的素材弹窗。");
         // Only check the text immediately left of the caret, avoiding its blink.
         await Click(caret, new(caret.X - 22, caret.Y - 6, 20, 12));
         string? locationIssue = null;
@@ -122,7 +136,7 @@ internal sealed class JimengCanvas : ICanvas
         {
             Guard();
             var after = Recognition.Capture(window);
-            popup = after.OpenedMenu(caret, beforeOpen, editorWidth, out var issue);
+            popup = after.OpenedMenu(anchor, beforeOpen, editor.Width, out var issue);
             if (popup == null)
             {
                 locationIssue = issue ?? locationIssue;
@@ -132,18 +146,15 @@ internal sealed class JimengCanvas : ICanvas
             snapshot = after;
             return await Recognition.Labels(after, popup, window.Location, item.Name, WarnOnce, token);
         }, token);
-        if (result.Candidates.Length == 0)
-        {
-            if (popup != null) Dismiss();
-            else if (locationIssue != null) return new([], locationIssue);
-        }
+        if (result.Candidates.Length == 0 && locationIssue != null)
+            return new([], locationIssue);
         return result;
     }
 
     private Popup? CurrentMenu(Frame frame) =>
-        beforeOpen == null ? null : frame.OpenedMenu(caret, beforeOpen, editorWidth, out _);
+        beforeOpen == null ? null : frame.OpenedMenu(anchor, beforeOpen, editor.Width, out _);
 
-    public async Task Choose(Candidate candidate)
+    public async Task<bool> Choose(Candidate candidate)
     {
         if (popup == null || !popup.Rows.Any(r => r.Contains(candidate.Center)))
             throw new InvalidOperationException("候选项不在素材列表中。");
@@ -153,7 +164,7 @@ internal sealed class JimengCanvas : ICanvas
             var now = Recognition.Capture(window);
             if (CurrentMenu(now)?.Bounds == popup.Bounds &&
                 popup.Rows.All(r => snapshot!.Stable(now, r))) break;
-            if (attempt == 4) throw new InvalidOperationException("候选列表持续变化，无法确认行号。请移开遮挡后重试。");
+            if (attempt == 4) return false;
             await Task.Delay(100, token);
         }
         await Click(candidate.Center, popup.Rows.Single(r => r.Contains(candidate.Center)));
@@ -161,25 +172,48 @@ internal sealed class JimengCanvas : ICanvas
         {
             await Task.Delay(attempt == 0 ? 350 : 150, token);
             Guard();
-            if (CurrentMenu(Recognition.Capture(window)) == null) break;
-            if (attempt == 10) throw new InvalidOperationException("点击后素材列表仍未关闭，请检查录屏浮层或手动关闭列表。");
+            if (Recognition.Capture(window).Overlay(anchor, beforeOpen!, editor.Width) == null) break;
+            if (attempt == 10) return false;
         }
         popup = null;
+        return true;
     }
 
-    public void Dismiss()
+    public async Task Dismiss()
     {
+        if (beforeOpen == null) return;
+        var recovery = new PopupRecovery(beforeOpen, editor, anchor, caret);
+        Frame Capture()
+        {
+            Guard();
+            return Recognition.Capture(window);
+        }
+
+        async Task ClickBlank(Frame frame, Rectangle patch)
+        {
+            snapshot = frame;
+            var target = new Point(patch.Left + patch.Width / 2, patch.Top + patch.Height / 2);
+            var expected = frame.Overlay(anchor, beforeOpen, editor.Width);
+            await Click(target, patch, now => expected != null &&
+                now.Overlay(anchor, beforeOpen, editor.Width) == expected &&
+                PopupRecovery.Blank(now, patch));
+        }
+
+        async Task Escape()
+        {
+            Guard();
+            if (new[] { 1, 2, 16, 17, 18, 91, 92 }.Any(k => Native.GetAsyncKeyState(k) < 0))
+                throw new InvalidOperationException("检测到按键或鼠标仍按下，已停止收起弹窗。");
+            Native.keybd_event(0x1B, 0, 0, 0);
+            Native.keybd_event(0x1B, 0, 2, 0);
+            await Task.Delay(60, token);
+            if (idleSince != null) idleSince = Native.InputTime() ?? throw new OperationCanceledException();
+        }
+
+        if (await recovery.Close(Capture, ClickBlank, Escape, token))
+            progress("已收起残留素材弹窗，将重新定位后续标记。");
         Guard();
-        if (popup == null || CurrentMenu(Recognition.Capture(window))?.Bounds != popup.Bounds)
-            throw new InvalidOperationException("素材列表已变化，已停止。");
-        Guard();
-        Native.keybd_event(0x1B, 0, 0, 0);
-        Native.keybd_event(0x1B, 0, 2, 0);
-        Thread.Sleep(220);
-        if (idleSince != null) idleSince = Native.InputTime() ?? throw new OperationCanceledException();
-        Guard();
-        if (CurrentMenu(Recognition.Capture(window)) != null)
-            throw new InvalidOperationException("请手动关闭素材列表。");
         popup = null;
+        checkLateOverlay = true;
     }
 }

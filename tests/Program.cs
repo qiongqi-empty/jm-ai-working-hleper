@@ -147,6 +147,16 @@ try
     throw new Exception("cancel ignored");
 }
 catch (OperationCanceledException) { Check(true, "cancel while waiting for results"); }
+var obscured = new FakeCanvas("甲", "乙", "丙", "丁", "戊", "己", "超时");
+var resumed = await new Runner(workflow, obscured, _ => { }, default).Run();
+Check(obscured.Dismissed == 1 && obscured.Picked.Count == 6 && resumed.Contains("已引用 6 项"),
+    "one undetected popup cannot hide the six remaining rows");
+var changedMenu = new FakeCanvas("甲", "变动");
+await new Runner(workflow, changedMenu, _ => { }, default).Run();
+Check(changedMenu.Dismissed == 1 && changedMenu.Picked.SequenceEqual(["甲"]), "changing list closes and resumes the batch");
+var sharedStem = new FakeCanvas("白沙湾村口晒谷场与村部办公室", "白沙湾村口晒谷场与村部食堂");
+await new Runner(workflow, sharedStem, _ => { }, default).Run();
+Check(sharedStem.Dismissed == 2 && sharedStem.Picked.Count == 0, "two batch targets share the only visible prefix");
 var skipThenMatch = new FakeCanvas("林知夏", "超时");
 var timeouts = new List<string>();
 var batch = await new Runner(workflow, skipThenMatch, timeouts.Add, default).Run();
@@ -225,6 +235,8 @@ using (var compressed = File.OpenRead(Path.Combine(AppContext.BaseDirectory, "fi
 using (var stream = new System.IO.Compression.GZipStream(compressed, System.IO.Compression.CompressionMode.Decompress))
 using (var reader = new LocalOcr())
 {
+    await LongNames.Run(reader, Check);
+    await PersonNames.Run(reader, Check);
     using var lawnFile = File.OpenRead(Path.Combine(AppContext.BaseDirectory, "fixtures", "lawn.gray.gz"));
     using var lawnStream = new System.IO.Compression.GZipStream(lawnFile, System.IO.Compression.CompressionMode.Decompress);
     var tile = new byte[240 * 88];
@@ -429,28 +441,32 @@ sealed class FakeCanvas(params string[] names) : ICanvas
     public List<int> Opened = [];
     public int Dismissed;
     private int generation;
+    private bool obscured;
     private readonly List<string> pending = names.ToList();
     public Task<Target[]> Scan(string[] ignore) =>
-        Task.FromResult(pending.Select((name, i) => new Target(name, new(i, generation))).ToArray());
+        obscured ? Task.FromResult(Array.Empty<Target>()) : Task.FromResult(pending.Select((name, i) => new Target(name, new(i, generation))).ToArray());
     public Task<MenuResult> Open(Target item)
     {
         if (item.Caret.Y != generation) throw new Exception("stale point");
         Opened.Add(item.Caret.X);
+        if (item.Name == "超时") obscured = true;
         if (item.Name == "超时") return Task.FromResult(new MenuResult([], "未检测到素材弹窗"));
         string[] options = item.Name switch
         {
+            "白沙湾村口晒谷场与村部办公室" or "白沙湾村口晒谷场与村部食堂" => ["白沙湾村口晒谷场与村部…"],
             "重名" => ["重名", "重名"],
             "缺失" => ["缺失-后缀"],
             _ => [item.Name + "-后缀", item.Name]
         };
         return Task.FromResult(new MenuResult(options.Select((name, i) => new Candidate(name, new(i, 0))).ToArray()));
     }
-    public Task Choose(Candidate item)
+    public Task<bool> Choose(Candidate item)
     {
+        if (item.Name == "变动") { obscured = true; return Task.FromResult(false); }
         Picked.Add(item.Name);
         if (item.Name != "未替换") pending.RemoveAt(Opened.Last());
         generation++;
-        return Task.CompletedTask;
+        return Task.FromResult(true);
     }
-    public void Dismiss() => Dismissed++;
+    public Task Dismiss() { obscured = false; Dismissed++; return Task.CompletedTask; }
 }
