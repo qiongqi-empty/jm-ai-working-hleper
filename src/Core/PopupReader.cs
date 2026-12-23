@@ -165,13 +165,12 @@ public static class PopupReader
                 text.Length == 0 && model == target && reading.Confidence >= .82 &&
                 Math.Abs(ink.Width / glyph - 2) <= .35 && prompt?.Identical(frame, ink, target) == true)
                 (text, visualReading) = (target, "低置信度同名");
-            // A clear but incorrect transcription may have no matching
-            // sibling or prompt crop. Re-read the complete row and each
-            // disputed part before treating it as a visual match.
+            // Count visible rows before filtering unreadable or unrelated labels.
+            bool wholeRowOnly = false;
             if (reread != null && visualReading == null && !clipped && !longer &&
                 string.IsNullOrWhiteSpace(full) && model != target && (text.Length == 0 || text == model) &&
                 prompt?.Contradicts(frame, ink, target) != true &&
-                CharacterReview.Confirm(target, model, area, ink, glyph, reread, token))
+                CharacterReview.Confirm(target, model, area, ink, glyph, popup.Rows.Length == 1, reread, token, out wholeRowOnly))
                 (text, visualReading) = (target, model);
             if (!clipped && string.IsNullOrWhiteSpace(full) && visualReading == null && text != target &&
                 (text.Length == 0 || text == model) && CharacterReview.Plausible(target, reading, ink, glyph) && prompt?.Contradicts(frame, ink, target) != true)
@@ -201,7 +200,10 @@ public static class PopupReader
             // are not unreadable rows and cannot become the base name.
             if (string.IsNullOrWhiteSpace(text) || (text == target && longer &&
                 (!clipped || ink.Width / glyph > target.Length + 2))) text = "";
-            rows.Add(new(text, point, text.Length == 0 && !longer, visualReading) { VerifiedBinding = verifiedBinding });
+            rows.Add(new(text, point, text.Length == 0 && !longer, visualReading) {
+                VerifiedBinding = verifiedBinding,
+                WholeRowConfirmed = wholeRowOnly
+            });
         }
         foreach (var (index, original, area, singleUnreadable) in rechecks)
         {

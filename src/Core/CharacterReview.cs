@@ -2,8 +2,8 @@ using System.Drawing;
 
 namespace Assistant.Core;
 
-// The model can be confident about a wrong character. Check both the entire
-// label and the disputed part in a smaller context. No spelling-only matches.
+// Check the entire label with different margins. Multiple rows or disputed
+// segments need additional evidence from the local character crops.
 internal static class CharacterReview
 {
     // Directional errors from the reported case and all six passes of
@@ -49,8 +49,9 @@ internal static class CharacterReview
     }
 
     internal static bool Confirm(string target, string observed, Rectangle area, Rectangle ink,
-        double glyph, Func<Rectangle, int, Reading> read, CancellationToken token)
+        double glyph, bool singleRow, Func<Rectangle, int, Reading> read, CancellationToken token, out bool wholeRowOnly)
     {
+        wholeRowOnly = false;
         if (target == observed || !Layout(target, observed, ink, glyph, out int split)) return false;
         // Anchor at opposite edges so a variable-width separator does not
         // offset the cells. A two-character costume or name must stay exact.
@@ -73,20 +74,28 @@ internal static class CharacterReview
 
         bool known = (left < 0 || OftenMisread.Contains($"{target[left]}{observed[left]}")) &&
                      (right < 0 || OftenMisread.Contains($"{target[right]}{observed[right]}"));
-        int votes = 0;
+        int firstPad = -1;
         // More surrounding whitespace can change a high-confidence
         // substitution. A contradictory spelling always vetoes recovery.
         ReadOnlySpan<double> margins = known ? RecognitionPolicy.Current.ConfusionMargins : RecognitionPolicy.Current.ReviewMargins;
         foreach (var fraction in margins)
         {
-            if (votes == 2) break;
             token.ThrowIfCancellationRequested();
-            var vote = read(area, (int)Math.Round(glyph * fraction));
+            int pad = (int)Math.Round(glyph * fraction);
+            // Two workflow fractions can round to the same physical crop.
+            if (pad == firstPad) continue;
+            var vote = read(area, pad);
             string value = MarkerResolver.Clean(vote.Text);
             if (value.Length > 0 && value != target) return false;
-            if (value == target && vote.Confidence >= .94) votes++;
+            if (value != target || vote.Confidence is not (>= .94 and <= 1)) continue;
+            if (firstPad < 0) { firstPad = pad; continue; }
+            // A short crop can lose context even when the full name is clear.
+            // Only a single visible row with one substitution may bypass it.
+            wholeRowOnly = singleRow && (left < 0 || right < 0);
+            return wholeRowOnly || (CheckPart(left, 0, split < 0 ? target.Length : split) &&
+                CheckPart(right, split + 1, target.Length));
         }
-        if (votes < 2) return false;
+        return false;
 
         bool CheckPart(int index, int start, int end)
         {
@@ -102,7 +111,5 @@ internal static class CharacterReview
             var part = read(crop, (int)Math.Round(glyph * (known ? .32 : .20)));
             return part.Confidence >= .95 && MarkerResolver.Clean(part.Text) == target.Substring(first, count);
         }
-        return CheckPart(left, 0, split < 0 ? target.Length : split) &&
-            CheckPart(right, split + 1, target.Length);
     }
 }

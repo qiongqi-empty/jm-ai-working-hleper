@@ -10,6 +10,7 @@ public record Target(string Name, Point Caret, int? AtX = null)
 }
 public record Candidate(string Name, Point Center, bool Uncertain = false, string? VisualReading = null)
 {
+    public bool WholeRowConfirmed { get; init; }
     public bool VerifiedBinding { get; init; }
     public bool Nearest { get; init; }
 }
@@ -226,7 +227,9 @@ public sealed class Runner(Workflow workflow, ICanvas canvas, Action<string> pro
                                 menu = [];
                                 break;
                             }
-                            if (candidate.VerifiedBinding)
+                            if (candidate.WholeRowConfirmed)
+                                progress($"唯一候选初读为「{original}」，两次整行复读均确认「{current.PopupName}」。");
+                            else if (candidate.VerifiedBinding)
                                 progress($"第 {index + 1} 行读作「{original}」，已按绑定名「{current.PopupName}」核对字形。");
                             else if (menu[index].Nearest)
                                 progress(original == current.PopupName
