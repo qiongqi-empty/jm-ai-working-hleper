@@ -5,7 +5,7 @@
   "description": "进入即梦画布时只统计待引用的名称，不点击。",
   "hotkey": "Ctrl+F8",
   "trigger": "enter",
-  "ignore": ["上段尾帧"],
+  "ignore": ["上段尾帧", "注册人名"],
   "flows": {
     "main": [
       { "op": "scan" },

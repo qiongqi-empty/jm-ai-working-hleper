@@ -96,7 +96,7 @@ public sealed class EpisodeRun(Workflow reference, int timeout, NodeOffset offse
         {
             token.ThrowIfCancellationRequested();
             var shot = shots[i];
-            var wanted = References.Parse(shot.Prompt, reference.Ignore).Select(t => MarkerResolver.Clean(t.Name)).ToArray();
+            var wanted = shot.ReferenceNames(reference.Ignore);
             log($"第 {shot.Episode} 集 · 第 {shot.Number} 段，等待新建节点菜单。");
             if (i > 0) await canvas.DoubleClickNext(offset);
             await canvas.WaitForMenu();

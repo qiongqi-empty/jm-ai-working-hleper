@@ -105,7 +105,7 @@
     <StackPanel VerticalAlignment="Center">
      <TextBlock Text="01   /   导入项目" FontWeight="SemiBold" Foreground="{StaticResource Accent}"/>
      <TextBlock Text="把剧本包拖到这里" FontSize="22" FontWeight="Bold" Margin="0,12,0,8"/>
-     <TextBlock Text="支持 ZIP、7Z、RAR、Markdown、TXT，也可选择整个项目目录。文件只在本机读取。" TextWrapping="Wrap" Foreground="{StaticResource Muted}" LineHeight="23"/>
+     <TextBlock Text="支持 ZIP、7Z、RAR、Markdown、TXT，也可选择整个项目目录。只读取段落里的 text 代码块，按 @名称： 核对图片。文件只在本机读取。" TextWrapping="Wrap" Foreground="{StaticResource Muted}" LineHeight="23"/>
      <WrapPanel Margin="0,20,0,0">
       <Button Content="选择剧本包" Click="OpenScript" Style="{StaticResource Primary}" Margin="0,0,8,6"/>
       <Button Content="选择文件夹" Click="OpenScriptFolder" Background="White" Margin="0,0,0,6"/>

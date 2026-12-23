@@ -80,12 +80,10 @@ public static class References
 {
     public static IEnumerable<(string Name, int Offset)> Parse(string text, string[] ignore)
     {
-        foreach (Match match in Regex.Matches(text, @"@([^@：:\r\n\uFFFC]{1,80})："))
+        // A bare @ in prose must not borrow a later clause's colon or cross a Markdown cell.
+        foreach (Match match in Regex.Matches(text, @"@([^@＠：:，。；！？|`\r\n\uFFFC]{1,80})："))
         {
             string name = match.Groups[1].Value;
-            // Inline Markdown such as `@` followed by a heading and a colon
-            // documents the symbol; the heading is not a material name.
-            if (match.Index > 0 && text[match.Index - 1] == '`' && name[0] == '`') continue;
             // Keep the raw length for TextPattern.FindText and OCR word offsets.
             var clean = MarkerResolver.Clean(name);
             if (Valid(clean) && !ignore.Any(n => MarkerResolver.Clean(n) == clean))

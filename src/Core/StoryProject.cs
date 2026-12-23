@@ -10,7 +10,9 @@ public sealed record Shot(int Episode, int Number, string Title, string Prompt, 
     [JsonIgnore] public string ProgressKey => $"{Source}::{Key}";
     [JsonIgnore] public string Key => $"{Episode}-{Number}";
     [JsonIgnore] public string Label => $"第 {Number:00} 段  {Title}";
-    [JsonIgnore] public string[] Mentions => StoryProject.Mentions(Prompt);
+    // Prompt is the imported text block or its edited body. Keep order and duplicates for execution.
+    public string[] ReferenceNames(string[] ignore) =>
+        References.Parse(Prompt, ignore).Select(m => MarkerResolver.Clean(m.Name)).ToArray();
 }
 
 public sealed record AssetMatch(string Name, string[] Paths)
@@ -21,6 +23,7 @@ public sealed record AssetMatch(string Name, string[] Paths)
 
 public sealed class StoryProject
 {
+    public bool TextBlocksOnly { get; init; }
     public List<Shot> Shots { get; init; } = [];
     public List<string> Images { get; init; } = [];
     public List<string> Warnings { get; init; } = [];
@@ -44,68 +47,81 @@ public sealed class StoryProject
         return sum + n;
     }
 
-    public static string[] Mentions(string prompt)
-    {
-        // Preserve names with spaces when a colon explicitly delimits a reference.
-        var names = new List<string>();
-        foreach (Match m in Regex.Matches(prompt, @"(?<![a-zA-Z0-9])[@＠](?:([^@＠\r\n：:，,。；;]{1,80})[：:]|([^\s@＠：:，,。；;、=＝()（）【】]+))"))
-        {
-            string name = MarkerResolver.Clean(m.Groups[1].Success ? m.Groups[1].Value : m.Groups[2].Value).Trim();
-            if (name.Length != 0) names.Add(name);
-        }
-        return names.ToArray();
-    }
+    public AssetMatch[] Audit(IEnumerable<Shot> shots, string[] ignore) => shots
+        .SelectMany(shot => shot.ReferenceNames(ignore))
+        .Distinct(StringComparer.Ordinal).Select(Match).ToArray();
 
     public void Parse(string source, string text)
     {
-        var file = Path.GetFileNameWithoutExtension(source);
-        int episode = Number(Episode.Match(file)), segment = 0, blocks = 0;
+        int episode = Number(Episode.Match(Path.GetFileNameWithoutExtension(source)));
         if (episode == 0) episode = 1;
-        string title = "";
-        bool fenced = false;
-        var raw = new List<string>();
+        int segment = 0, level = 0, blocks = 0;
+        string title = "", fence = "";
+        bool capturing = false;
         var body = new List<string>();
+
         void Finish()
         {
             if (segment == 0) return;
-            string prompt = string.Join("\n", blocks > 0 ? body : raw).Trim('\r', '\n');
-            if (fenced || string.IsNullOrWhiteSpace(prompt))
-                Warnings.Add($"{source} 第 {segment} 段缺少正文或代码块未闭合，未导入。");
+            string prompt = string.Join("\n", body).Trim('\r', '\n');
+            if (blocks == 0 || string.IsNullOrWhiteSpace(prompt))
+                Warnings.Add($"{source} 第 {segment} 段没有完整、非空的 text 代码块，未导入。");
             else
             {
-                if (blocks > 1) Warnings.Add($"{source} 第 {segment} 段有多个代码块，仅取第一个。");
+                if (blocks > 1) Warnings.Add($"{source} 第 {segment} 段有多个 text 代码块，仅取第一个。");
                 Shots.Add(new(episode, segment, title, prompt, source));
             }
             segment = blocks = 0;
-            raw.Clear(); body.Clear();
+            body.Clear();
         }
+
         foreach (string line in text.ReplaceLineEndings("\n").Split('\n'))
         {
-            string key = line.Trim().TrimStart('#').Trim().Trim('*').Trim();
-            if (line.TrimStart().StartsWith("```", StringComparison.Ordinal))
+            string trimmed = line.Trim();
+            // Track non-prompt fences as well, so examples inside them cannot start a segment.
+            if (fence.Length > 0)
             {
-                fenced = !fenced;
-                if (fenced && segment != 0) blocks++;
+                if (trimmed.Length >= fence.Length && trimmed.All(c => c == fence[0]))
+                {
+                    if (capturing) blocks++;
+                    fence = "";
+                    capturing = false;
+                }
+                else if (capturing && trimmed.StartsWith(fence, StringComparison.Ordinal) &&
+                    trimmed[fence.Length..].Trim().Equals("text", StringComparison.OrdinalIgnoreCase))
+                {
+                    // A second opener before the closing fence can splice two segments together.
+                    capturing = false;
+                    body.Clear();
+                }
+                else if (capturing && blocks == 0) body.Add(line);
                 continue;
             }
-            if (fenced) { if (blocks == 1) body.Add(line); continue; }
-            bool heading = line.TrimStart().StartsWith('#');
+            if (trimmed.StartsWith("```", StringComparison.Ordinal) || trimmed.StartsWith("~~~", StringComparison.Ordinal))
+            {
+                int width = trimmed.Length - trimmed.TrimStart(trimmed[0]).Length;
+                fence = trimmed[..width];
+                capturing = segment != 0 && fence[0] == '`' &&
+                    trimmed[width..].Trim().Equals("text", StringComparison.OrdinalIgnoreCase);
+                continue;
+            }
+
+            int heading = trimmed.Length - trimmed.TrimStart('#').Length;
+            string key = trimmed[heading..].Trim().Trim('*').Trim();
             if (Segment.Match(key) is { Success: true } part)
             {
                 Finish();
                 segment = Number(part);
+                level = heading;
                 title = key[part.Length..].Trim(' ', '｜', '|', ':', '：', '-');
             }
-            else if ((heading || key.StartsWith('第')) && Episode.Match(key) is { Success: true } ep &&
-                ep.Value.StartsWith('第') && (heading || ep.Length == key.Length))
+            else if ((heading > 0 || key.StartsWith('第')) && Episode.Match(key) is { Success: true } ep &&
+                ep.Value.StartsWith('第') && (heading > 0 || ep.Length == key.Length))
             {
-                Finish(); episode = Number(ep);
+                Finish();
+                episode = Number(ep);
             }
-            else if (segment != 0)
-            {
-                if (line.TrimStart().StartsWith("## ") && blocks > 0) Finish();
-                else raw.Add(line);
-            }
+            else if (heading > 0 && heading <= level) Finish();
         }
         Finish();
     }
@@ -118,7 +134,7 @@ public sealed class StoryProject
 
     public static StoryProject Load(string path)
     {
-        var project = new StoryProject();
+        var project = new StoryProject { TextBlocksOnly = true };
         int entries = 0, bytes = 0;
         void Add(string name, Func<Stream> open)
         {
@@ -155,7 +171,7 @@ public sealed class StoryProject
                 if (!item.IsDirectory && !item.IsEncrypted && item.Key != null)
                     Add(item.Key, () => item.OpenEntryStream());
         }
-        if (project.Shots.Count == 0) throw new InvalidDataException("没有可读的段落。请检查集数和「段 01」或「第1段」标题，或将压缩包解压后选择分镜目录。");
+        if (project.Shots.Count == 0) throw new InvalidDataException("没有可读的提示词。请检查「段 01」或「第1段」标题，以及段内以 ```text 开始、以 ``` 结束的独立行。");
         project.Shots.Sort((a, b) => (a.Episode, a.Number).CompareTo((b.Episode, b.Number)));
         foreach (var group in project.Shots.GroupBy(s => s.Key).Where(g => g.Count() > 1))
             project.Warnings.Add($"集段 {group.Key} 重复，请按文件选择版本。");

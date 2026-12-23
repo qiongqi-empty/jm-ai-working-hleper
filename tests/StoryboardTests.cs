@@ -18,30 +18,38 @@ static class StoryboardTests
             docs++;
             using var reader = new StreamReader(file.Open());
             var text = reader.ReadToEnd();
-            bool inside = false;
+            bool inside = false, textBlock = false;
             var expected = new List<string>();
-            foreach (string line in text.Split('\n'))
+            foreach (string line in text.ReplaceLineEndings("\n").Split('\n'))
             {
                 if (line.StartsWith("```", StringComparison.Ordinal))
                 {
-                    if (!inside) blocks++;
+                    if (!inside)
+                    {
+                        textBlock = line.Trim().Equals("```text", StringComparison.OrdinalIgnoreCase);
+                        if (textBlock) blocks++;
+                    }
                     inside = !inside;
                     continue;
                 }
-                if (!inside || !line.StartsWith('@')) continue;
+                if (!inside || !textBlock || !line.StartsWith('@')) continue;
                 int end = line.IndexOf('：');
-                if (end < 2) throw new InvalidDataException($"Invalid marker in document {docs}, block {blocks}");
+                if (end < 2) continue;
                 var name = line[1..end];
                 if (ignore.Contains(name)) { ignored++; continue; }
                 expected.Add(name);
                 names.Add(name);
                 if (name.Contains('·')) dotted++;
             }
-            if (inside || !References.Parse(text, ignore).Select(t => t.Name).SequenceEqual(expected))
+            var actual = project.Shots.Where(s => s.Source == file.FullName.Replace('\\', '/'))
+                .SelectMany(shot => shot.ReferenceNames(ignore));
+            if (inside || !actual.SequenceEqual(expected))
                 throw new InvalidDataException($"Mismatch between headings, notes and markers in document {docs}");
             total += expected.Count;
         }
-        if (project.Shots.Count != blocks || project.Shots.GroupBy(s => s.Key).Any(g => g.Count() > 1) || project.Shots.Any(s => !s.Mentions.Where(n => !ignore.Contains(n)).SequenceEqual(References.Parse(s.Prompt, ignore).Select(r => MarkerResolver.Clean(r.Name))))) throw new Exception($"Project import mismatch: {project.Shots.Count} out of {blocks} blocks, {project.Warnings.Count} warnings");
+        if (project.Shots.Count != blocks || project.Shots.GroupBy(s => s.Key).Any(g => g.Count() > 1) ||
+            !names.SetEquals(project.Audit(project.Shots, ignore).Select(match => match.Name)))
+            throw new Exception($"Project import mismatch: {project.Shots.Count} out of {blocks} blocks, {project.Warnings.Count} warnings");
         if (total == 0) throw new InvalidDataException("No storyboard markers found");
         int conflicts = 0, nearPairs = 0;
         foreach (var name in names)

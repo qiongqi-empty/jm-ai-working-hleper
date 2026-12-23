@@ -2,7 +2,7 @@
 
 ## 工作流组与推送
 
-- 在仓库根目录运行 `dotnet run --project tests -c Release`。StudioTests 用合成 ZIP 验证排序、正文、对图、进度和回退。用 `tests/fixtures/nodes.py` 生成的 80%、100%、125% 灰度图跑本机模型，检查菜单、空提示、同排、偏移、遮挡与越界。假画布覆盖跨屏、顺序不符和失败停止。
+- 在仓库根目录运行 `dotnet run --project tests -c Release`。StudioTests 用合成 ZIP 验证排序、正文、对图、进度和回退。用 `tests/fixtures/nodes.py` 生成的 80%、100%、125% 灰度图跑本机模型，检查菜单、空提示、同排、偏移、遮挡与越界。假画布覆盖跨屏、顺序不符和失败停止。PromptAudit 覆盖清单、动作句、占位标记、不同围栏、空块、漏闭合、重复引用、编辑后重算和真实缺图。
 - 有授权的本地分镜 ZIP 可用 `dotnet run --project tests -c Release -- --storyboards 路径` 对照代码块与每段标记顺序。请勿提交真实数据。
 - 先运行 `dotnet build -c Release`，再用 Node 24 运行 `node tests/hub-integration.mjs 统一后台源码目录`。仅在临时目录启动回环服务，检查项目导入、SSE、公告、两路文件下载和损坏校验。
 - Windows 安装检查包含新导航、组入口、官方定义和原有设置。真实网页需另用测试画布核对第一段人工定位、两段连续建节点、横竖比例、长文本回顶、移窗中止、负偏移、右侧不足与手动续做，检查没有触发生成。模拟、录像帧或安装测试均不能代替这一步。

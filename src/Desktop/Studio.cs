@@ -190,8 +190,7 @@ public partial class MainWindow
         SaveProject(); UpdateStory();
     }
 
-    private AssetMatch[] Matches(IEnumerable<Shot> shots) => shots.SelectMany(s => s.Mentions).Except(Ignore)
-        .Select(project.Match).ToArray();
+    private AssetMatch[] Matches(IEnumerable<Shot> shots) => project.Audit(shots, Ignore);
 
     private void UpdateStory()
     {
@@ -213,6 +212,8 @@ public partial class MainWindow
         AssetSource.Text = project.AssetFolder ?? "剧本包内的图片";
         AssetSource.ToolTip = AssetSource.Text;
         var notes = project.Warnings.Concat(matches.Where(x => x.Paths.Length != 1).Select(x => $"{x.Status}    {x.Name}")).ToList();
+        if (!project.TextBlocksOnly && shots.Length > 0)
+            notes.Insert(0, "这是旧版保存的正文。请先备份编辑，再重新导入原包以排除清单和说明。");
         Warnings.Text = notes.Count > 0 ? string.Join("\n", notes) : shots.Length == 0 ? "导入后可查看缺图和同名冲突。" : "素材预检通过。请确认图片已放入即梦画布。";
         changing = false;
         ShowEpisode(currentShot?.ProgressKey);
@@ -302,13 +303,10 @@ public partial class MainWindow
         var batch = episode.Skip(Shots.SelectedIndex).Where(s => !project.Done.Contains(s.ProgressKey)).ToArray();
         if (batch.Length == 0) { Log("所选段起已全部完成。要重新运行，请先切换完成状态。"); return; }
         var entry = entries.Single(w => w.IsReference);
-        foreach (var s in batch)
+        if (batch.FirstOrDefault(s => string.IsNullOrWhiteSpace(s.Prompt)) is { } empty)
         {
-            if (string.IsNullOrWhiteSpace(s.Prompt) ||
-                !s.Mentions.Where(n => !Ignore.Contains(n)).SequenceEqual(References.Parse(s.Prompt, Ignore).Select(t => MarkerResolver.Clean(t.Name))))
-            {
-                MessageBox.Show(this, $"第 {s.Number} 段有空正文或无法自动引用的标记。请使用 @名称： 和中文冒号。"); return;
-            }
+            MessageBox.Show(this, $"第 {empty.Number} 段提示词为空，请补充正文。");
+            return;
         }
         var missing = Matches(batch).Where(m => m.Paths.Length != 1).ToArray();
         string warning = missing.Length == 0 ? "本机素材检查通过。" : $"待核对 {missing.Length} 项，可能导致引用失败。\n" +
