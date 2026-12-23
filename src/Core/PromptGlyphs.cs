@@ -49,7 +49,7 @@ public sealed class PromptGlyphs
     // Per-cell zero-mean correlation removes the normal/hover background.
     // Search one pixel around each origin for antialiasing/rounding. Never
     // stretch a shorter name or drop a trailing glyph to get a better score.
-    private double Score(Frame after, Rectangle cell, int x, int y)
+    private static double Score(Frame before, Frame after, Rectangle cell, int x, int y)
     {
         if (!after.Area.Contains(new Rectangle(x, y, cell.Width, cell.Height))) return 0;
         double a = 0, b = 0, aa = 0, bb = 0, ab = 0;
@@ -65,6 +65,37 @@ public sealed class PromptGlyphs
         if (Math.Min(va, vb) < n * 16 * 16) return 0;
         return (ab - a * b / n) / Math.Sqrt(va * vb);
     }
+
+    // A costume can supply a second rendering of the base name even when
+    // the editor is obscured. Compare every cell at one common offset.
+    internal static bool SamePrefix(Frame frame, Rectangle original, Rectangle variant, int length)
+    {
+        if (Math.Abs(original.Left - variant.Left) > 2 || Math.Abs(original.Height - variant.Height) > 3)
+            return false;
+        // A hover tint can shift the first above-threshold pixel by one
+        // column even though both labels start in the same physical column.
+        for (int dx = -1; dx <= 1; dx++)
+            for (int dy = -2; dy <= 2; dy++)
+            {
+                bool matches = true;
+                for (int i = 0; i < length; i++)
+                {
+                    int left = original.Width * i / length;
+                    var cell = new Rectangle(original.Left + left, original.Top,
+                        original.Width * (i + 1) / length - left, original.Height);
+                    if (Score(frame, frame, cell, variant.Left + left + dx, variant.Top + dy) < .99)
+                    {
+                        matches = false;
+                        break;
+                    }
+                }
+                if (matches) return true;
+            }
+        return false;
+    }
+
+    internal bool Contradicts(Frame frame, Rectangle ink, string target) =>
+        Compare(frame, ink, target, false) == false;
 
     // true = all cells agree, false = one visibly different character in
     // otherwise identical typography, null = insufficient evidence.
@@ -82,7 +113,7 @@ public sealed class PromptGlyphs
             double best = 0;
             for (int y = -1; y <= 1; y++)
                 for (int x = -1; x <= 1; x++)
-                    best = Math.Max(best, Score(frame, cell, ink.Left + ink.Width * i / n + x, ink.Top + y));
+                    best = Math.Max(best, Score(before, frame, cell, ink.Left + ink.Width * i / n + x, ink.Top + y));
             sum += best;
             worst = Math.Min(worst, best);
         }
@@ -113,8 +144,15 @@ public sealed class PromptGlyphs
         if (text.Length == name.Length) return name.Zip(text).Count(pair => pair.First != pair.Second) == 1;
         // The row OCR can drop one glyph. The measured width and the
         // image of every character must still match the original.
-        return !browserTitle && name.Length >= 4 && text.Length == name.Length - 1 &&
-            Enumerable.Range(0, name.Length).Any(i => name.Remove(i, 1) == text);
+        return !browserTitle && name.Length >= 4 && MissingIndex(name, text) >= 0;
+    }
+
+    internal static int MissingIndex(string name, string text)
+    {
+        if (text.Length != name.Length - 1 || !Han(name)) return -1;
+        int i = 0;
+        while (i < text.Length && name[i] == text[i]) i++;
+        return name.AsSpan(i + 1).SequenceEqual(text.AsSpan(i)) ? i : -1;
     }
 
     internal (string Name, string? VisualReading) Verify(Frame frame, Rectangle ink, string target,

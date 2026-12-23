@@ -18,7 +18,7 @@ public sealed partial class Frame(int width, int height, byte[] gray)
 
     // Connected components on a half-resolution grid. Sampling alternate pixels
     // keeps the scratch buffers small even on a 4K display.
-    private IEnumerable<Rectangle> Components(int low, int high, Rectangle clip, Frame? before = null, int minimumChange = 0)
+    private IEnumerable<Rectangle> Components(int low, int high, Rectangle clip, Frame? before = null, int minimumChange = 0, bool separateShades = false)
     {
         var roi = Rectangle.Intersect(Area, clip);
         int w = roi.Width / 2, h = roi.Height / 2;
@@ -35,10 +35,14 @@ public sealed partial class Frame(int width, int height, byte[] gray)
         for (int i = 0; i < mask.Length; i++)
         {
             if (!mask[i]) continue;
+            byte shade = gray[(roi.Y + i / w * 2) * width + roi.X + i % w * 2];
             int l = w, t = h, r = 0, b = 0, count = 0;
             void Visit(int k)
             {
-                if (mask[k]) { mask[k] = false; queue.Enqueue(k); }
+                if (!mask[k]) return;
+                if (separateShades && gray[(roi.Y + k / w * 2) * width + roi.X + k % w * 2] != shade) return;
+                mask[k] = false;
+                queue.Enqueue(k);
             }
             Visit(i);
             while (queue.TryDequeue(out int p))
@@ -106,12 +110,13 @@ public sealed partial class Frame(int width, int height, byte[] gray)
     {
         issue = null;
         if (before.Area != Area || editorWidth <= 0) return null;
-        // Ignore static surroundings first, then small focus/hover changes.
-        // Finally allow a solid background shared with the pre-click frame.
-        foreach (int threshold in new[] { 1, 7, 0 })
+        // A focus repaint, shadow or video node can change at the same time
+        // as the popup. Separate touching gray surfaces by their actual shade
+        // when the broad change mask merges them. Still require a new header.
+        foreach (var (threshold, separate) in new[] { (0, true), (1, false), (7, false), (0, false) })
         {
             Popup? found = null;
-            foreach (var menu in Menus(caret, false, threshold == 0 ? null : before, threshold, cleanup))
+            foreach (var menu in Menus(caret, false, threshold == 0 ? null : before, threshold, cleanup, separate))
             {
                 var box = menu.Bounds;
                 if (Math.Abs(box.Width - editorWidth * (240.0 / 666)) > box.Width * (cleanup ? .20 : .10) ||
@@ -158,10 +163,10 @@ public sealed partial class Frame(int width, int height, byte[] gray)
             changed > count * .12;
     }
 
-    private IEnumerable<Popup> Menus(Point caret, bool requireInk, Frame? before, int threshold = 0, bool cleanup = false)
+    private IEnumerable<Popup> Menus(Point caret, bool requireInk, Frame? before, int threshold = 0, bool cleanup = false, bool separateShades = false)
     {
         var nearby = new Rectangle(caret.X - 800, caret.Y - 1200, 1600, 2400);
-        foreach (var blob in Components(35, 68, nearby, before, threshold))
+        foreach (var blob in Components(35, separateShades ? 48 : 68, nearby, before, threshold, separateShades))
         {
             // In the captured UI the menu is 240 CSS px wide, with a 36 px
             // heading and 52 px per result. Infer scale from the measured width.

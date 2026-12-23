@@ -70,9 +70,12 @@ public static class PopupReader
     public static async Task<Candidate[]> Read(
         Frame frame, Popup popup, string target, Func<Rectangle, Reading> recognize,
         Func<Rectangle, Point, Task<string?>> fallback, CancellationToken token,
-        Func<Rectangle, Point, string?>? browserName = null, PromptGlyphs? prompt = null)
+        Func<Rectangle, Point, string?>? browserName = null, PromptGlyphs? prompt = null,
+        Func<Rectangle, int, Reading>? reread = null)
     {
         var rows = new List<Candidate>();
+        var omissions = new List<(int Index, string Original, Rectangle Area)>();
+        var bounds = new Rectangle[popup.Rows.Length];
         bool han = target.All(c => c is >= '\u3400' and <= '\u9fff');
         double glyph = popup.Bounds.Width * (14.0 / 240);
         foreach (var row in popup.Rows)
@@ -80,6 +83,7 @@ public static class PopupReader
             token.ThrowIfCancellationRequested();
             var area = TextArea(frame, row);
             var ink = frame.InkBounds(area);
+            bounds[rows.Count] = ink;
             if (ink.Height < 5 || ink.Width < 4)
             {
                 rows.Add(new("", new Point(row.Left + row.Width / 4, row.Top + row.Height / 2), true));
@@ -118,6 +122,9 @@ public static class PopupReader
                 if (References.VisiblePrefix(text) is { } prefix &&
                     (!clipped || Math.Abs(ink.Width / glyph - References.DisplayUnits(prefix) / 2.0 - 1) > 1.2))
                     text = "";
+                if (text == target && han && PromptGlyphs.MissingIndex(target, model) >= 0 &&
+                    ink.Width / glyph < target.Length - .65)
+                    text = model;
                 if (text == target && !han && ink.Width / glyph > References.DisplayUnits(target) / 2.0 + 1.2)
                     text = "";
             }
@@ -125,11 +132,53 @@ public static class PopupReader
             if (prompt != null && !longer && !clipped && References.VisiblePrefix(text) == null)
                 (text, visualReading) = prompt.Verify(frame, ink, target, text, model,
                     !string.IsNullOrWhiteSpace(full), reading.Confidence < .82);
+            // A deleted character can leave every emitted token at 100%
+            // confidence. The expected number of full cells must be visible.
+            if (han && target.Length is >= 3 and <= 12 && !clipped && string.IsNullOrWhiteSpace(full) &&
+                Math.Abs(ink.Width / glyph - target.Length) <= .48)
+            {
+                string raw = text.Length == 0 ? model : text;
+                if (PromptGlyphs.MissingIndex(target, raw) >= 0 &&
+                    prompt?.Contradicts(frame, ink, target) != true)
+                    omissions.Add((rows.Count, raw, area));
+            }
             // Keep visibly different clipped outfits in the list. They
             // are not unreadable rows and cannot become the base name.
             if (string.IsNullOrWhiteSpace(text) || (text == target && longer &&
                 (!clipped || ink.Width / glyph > target.Length + 2))) text = "";
             rows.Add(new(text, point, text.Length == 0 && !longer, visualReading));
+        }
+        foreach (var (index, original, area) in omissions)
+        {
+            token.ThrowIfCancellationRequested();
+            var ink = bounds[index];
+            // Only a longer row independently read with the complete target
+            // prefix can corroborate these pixels. Never select that row.
+            bool supported = Enumerable.Range(0, rows.Count).Any(i =>
+            {
+                var row = rows[i];
+                return i != index && !row.Uncertain && row.VisualReading == null &&
+                row.Name.Length > target.Length && row.Name.StartsWith(target, StringComparison.Ordinal) &&
+                References.VisiblePrefix(row.Name) == null && bounds[i].Width > ink.Width + glyph * .65 &&
+                PromptGlyphs.SamePrefix(frame, ink, bounds[i], target.Length);
+            });
+            if (!supported && reread != null)
+            {
+                // Vary the white margin around the same unmodified row.
+                // Reject a competing full name, even when one pass agrees.
+                bool Confirms(int pad)
+                {
+                    token.ThrowIfCancellationRequested();
+                    var vote = reread(area, pad);
+                    return vote.Confidence >= .82 && MarkerResolver.Clean(vote.Text) == target;
+                }
+                int first = (int)Math.Round(glyph * .25);
+                int second = Math.Max(first + 1, (int)Math.Round(glyph * .36));
+                supported = Confirms(first) && Confirms(second);
+            }
+            rows[index] = supported
+                ? new(target, rows[index].Center, VisualReading: original)
+                : new(original, rows[index].Center, true);
         }
         return rows.ToArray();
     }

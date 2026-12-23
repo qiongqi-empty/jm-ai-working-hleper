@@ -256,6 +256,7 @@ internal static class Recognition
             return null;
         }
 
-        return PopupReader.Read(frame, popup, target, row => ReadLocal(frame, row, warning), Alternative, token, BrowserName, prompt);
+        return PopupReader.Read(frame, popup, target, row => ReadLocal(frame, row, warning), Alternative, token, BrowserName, prompt,
+            (row, padding) => ReadLocal(frame, row, warning, padding));
     }
 }

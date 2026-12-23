@@ -50,7 +50,7 @@ internal sealed class TestMenu : Form
         if (popup.Rows.Length != rows) throw new Exception($"Wrong row count {popup.Rows.Length}");
         var result = Task.Run(async () => await PopupSearch.Wait(wanted,
             async () => await PopupReader.Read(after, popup, wanted, r => ocr.Read(after, r),
-                (_, _) => Task.FromResult<string?>(null), default, prompt: prompt), default)).GetAwaiter().GetResult();
+                (_, _) => Task.FromResult<string?>(null), default, prompt: prompt, reread: (r, pad) => ocr.Read(after, r, pad)), default)).GetAwaiter().GetResult();
         Console.WriteLine(PopupSearch.Describe(result.Candidates));
         int row = PopupSearch.Choice(wanted, result.Candidates, out _);
         if (row != index) throw new Exception($"Wrong candidate index {row}");
@@ -92,6 +92,22 @@ internal sealed class TestMenu : Form
             ?? throw new Exception("Missing prompt crop");
         window.Verify(ocr, new Frame(320, 240, new byte[320 * 240]), fisher, new Point(160, 180),
             wanted, 2, 0, new Rectangle(93, 70, 98, 20), prompt: glyphs);
+
+        // A newly focused gray panel touches half the popup. Its background
+        // belongs to the same threshold band as the popup and the hover tint.
+        foreach (var (file, person, x) in new[] { ("strong", "大壮", 40), ("aunt", "老孙家婶子", 6) })
+        {
+            var scene = new Frame(400, 260, new byte[400 * 260]);
+            Array.Fill(scene.Gray, (byte)13);
+            var background = window.Render(scene);
+            for (int y = 0; y < scene.Height; y++)
+                Array.Fill(scene.Gray, (byte)41, y * scene.Width + 170, 230);
+            var menu = Fixture(file + ".gray.gz", 300 * 175);
+            for (int i = 0; i < menu.Length; i++)
+                if (menu[i] != 0) scene.Gray[(32 + i / 300) * scene.Width + x + i % 300] = menu[i];
+            window.Verify(ocr, background, window.Render(scene), new Point(x + 150, 229),
+                person, 2, 0, new Rectangle(x + 65, 96, person.Length * 18, 25), 833);
+        }
 
         var costumes = window.Render(new Frame(320, 320, Fixture("costumes.gray.gz", 320 * 320)));
         var empty = new Frame(320, 320, new byte[320 * 320]);

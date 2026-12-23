@@ -40,6 +40,9 @@ public static class PopupSearch
         for (int i = 0; i < rows.Length; i++)
         {
             string value = rows[i].Name;
+            int missing = PromptGlyphs.MissingIndex(target, value);
+            if (missing >= 0 && value.Length > 0)
+                return $"第 {i + 1} 行比提示词少第 {missing + 1} 字「{target[missing]}」，无法确认同名";
             if (value.Length != target.Length || value == target || value.Any(char.IsSurrogate) || target.Any(char.IsSurrogate)) continue;
             int j = 0;
             while (value[j] == target[j]) j++;
@@ -85,7 +88,8 @@ public static class PopupSearch
                 }
                 reason = Describe(rows) + (current != null ? "备选列表尚未稳定，未确认唯一匹配" :
                     !uncertain && index < 0 && rows.Any(c => References.Rank(name, c.Name) > 0) ? "列表中有多个同名候选" :
-                    uncertain ? "存在未读清或同前缀候选，无法排除重名" : Difference(name, rows));
+                    uncertain && !rows.Any(c => c.Uncertain && c.Name.Length > 0)
+                        ? "存在未读清或同前缀候选，无法排除重名" : Difference(name, rows));
             }
             else if (rows != null) reason = "弹窗已出现，但候选名称仍未加载或无法读清";
             if (remaining <= 0) return new([], reason);

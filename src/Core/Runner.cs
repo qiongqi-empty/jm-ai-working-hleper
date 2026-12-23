@@ -146,7 +146,7 @@ public sealed class Runner(Workflow workflow, ICanvas canvas, Action<string> pro
                             break;
                         }
                         if (menu[index].VisualReading is { } original)
-                            progress($"第 {index + 1} 行读作「{original}」，与提示词「{current.Name}」逐字图像一致，已复核。");
+                            progress($"第 {index + 1} 行读作「{original}」，经本机复核匹配「{current.Name}」。");
                         if (rank == 1) progress($"仅有一个可见前缀匹配「{menu[index].Name}」，隐藏部分无法核实，请复核引用。");
                         if (!await canvas.Choose(menu[index]))
                         {

@@ -3,6 +3,12 @@ using System.Text.Json;
 using Assistant.Core;
 using Assistant;
 
+if (args is ["--thresholds"])
+{
+    await ThresholdStudy.Run();
+    return;
+}
+
 int passed = 0;
 void Check(bool ok, string name)
 {
@@ -235,6 +241,7 @@ using (var compressed = File.OpenRead(Path.Combine(AppContext.BaseDirectory, "fi
 using (var stream = new System.IO.Compression.GZipStream(compressed, System.IO.Compression.CompressionMode.Decompress))
 using (var reader = new LocalOcr())
 {
+    await HoverTests.Run(reader, Check);
     await LongNames.Run(reader, Check);
     await PersonNames.Run(reader, Check);
     await GlyphTests.Run(reader, Check);

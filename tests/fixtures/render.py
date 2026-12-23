@@ -103,3 +103,43 @@ for size in (11, 14, 16, 18):
             for ch in group:
                 pairs.extend(label_image('林' + ch + '清', size, weight).tobytes())
 Path(__file__).with_name('strokes.gray.gz').write_bytes(gzip.compress(pairs, mtime=0))
+
+# Separate rows on normal and hover backgrounds, including a narrow left
+# margin and a 125% two-row menu (300 x 175 physical pixels).
+def two_rows(name, variant, weight='Regular', highlighted=0, size=18):
+    image = Image.new('L', (300, 175), 0)
+    draw = ImageDraw.Draw(image)
+    draw.rounded_rectangle((0, 0, 299, 174), 20, 38)
+    draw.text((15, 26), '输入 “@” 引用素材', font=font, fill=108, anchor='lm')
+    face = ImageFont.truetype(f'/usr/share/fonts/opentype/noto/NotoSansCJK-{weight}.ttc', size, index=2)
+    for row, text in enumerate([name, variant]):
+        y = 75 + row * 65
+        if row == highlighted:
+            draw.rounded_rectangle((5, y-30, 294, y+29), 15, 55)
+        draw.rounded_rectangle((15, y-20, 54, y+19), 9, 226)
+        draw.rectangle((24, y-14, 34, y+14), 68)
+        draw.text((65, y), text, font=face, fill=245, anchor='lm')
+    return image.tobytes()
+
+for file, name in [('strong', '大壮'), ('aunt', '老孙家婶子')]:
+    Path(__file__).with_name(file + '.gray.gz').write_bytes(
+        gzip.compress(two_rows(name, name + '-冬装'), mtime=0))
+
+# Real OCR reproduction. At some sizes the standard white padding
+# can cause the model to drop 婶 even when all emitted tokens score highly.
+def row_strip(face, text, fill):
+    tile = Image.new('L', (200, 36), fill)
+    ImageDraw.Draw(tile).text((5, 18), text, font=face, fill=245, anchor='lm')
+    return tile.tobytes()
+
+strips = bytearray()
+for size in (12, 14, 17, 18):
+    for weight in ('Regular', 'Bold'):
+        face = ImageFont.truetype(f'/usr/share/fonts/opentype/noto/NotoSansCJK-{weight}.ttc', size, index=2)
+        for name, alternate in [('老孙家婶子', '老孙家嫂子'), ('抱娃的渔民媳妇', '抱娃的渔民娘妇'),
+                                ('林知夏', '林知春'), ('张未明', '张末明'),
+                                ('大壮哥', '大壮叔'), ('县城国营大饭店', '县城国营大酒店')]:
+            for text in (name, name + '-冬装', alternate, name[:-2] + name[-1]):
+                for fill in (38, 55):
+                    strips.extend(row_strip(face, text, fill))
+Path(__file__).with_name('omissions.gray.gz').write_bytes(gzip.compress(strips, mtime=0))

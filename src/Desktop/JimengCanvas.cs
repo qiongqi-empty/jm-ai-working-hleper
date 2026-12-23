@@ -147,8 +147,13 @@ internal sealed class JimengCanvas : ICanvas
             snapshot = after;
             return await Recognition.Labels(after, popup, window.Location, item.Name, prompt, WarnOnce, token);
         }, token);
-        if (result.Candidates.Length == 0 && locationIssue != null)
-            return new([], locationIssue);
+        if (result.Candidates.Length == 0 && popup == null)
+        {
+            Guard();
+            if (Recognition.Capture(window).Overlay(anchor, beforeOpen, editor.Width) != null)
+                return new([], "已检测到素材窗口，但无法确认完整行数，请移开遮挡或将输入框移至窗口中间");
+            if (locationIssue != null) return new([], locationIssue);
+        }
         return result;
     }
 

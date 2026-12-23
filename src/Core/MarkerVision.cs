@@ -132,8 +132,18 @@ public static class MarkerResolver
         var first = read(null);
         if (first.Confidence >= .95 && Fits(marker, editor, first.Text)) return first.Text;
         var second = read(Math.Max(2, (marker.Label.Height + 2) / 5));
-        return new[] { first, second }.Where(r => r.Confidence >= (r.Text.Length <= 2 ? .94 : .85) && Fits(marker, editor, r.Text))
+        var result = new[] { first, second }.Where(r => r.Confidence >= (r.Text.Length <= 2 ? .94 : .85) && Fits(marker, editor, r.Text))
             .OrderByDescending(r => r.Confidence).FirstOrDefault()?.Text;
+        if (result != null) return result;
+        // A high token score does not account for a character omitted by
+        // both crops. Retry only if the measured label has an extra cell.
+        double font = editor.Width / 47.5;
+        int cells = (int)Math.Round(marker.Label.Width / font);
+        if (cells is < 3 or > 12 || (first.Text.Length != cells - 1 && second.Text.Length != cells - 1)) return null;
+        var third = read((int)Math.Round(font * .36));
+        if (third.Confidence < .85 || third.Text.Length != cells || !Fits(marker, editor, third.Text)) return null;
+        return PromptGlyphs.MissingIndex(third.Text, first.Text) >= 0 ||
+            PromptGlyphs.MissingIndex(third.Text, second.Text) >= 0 ? third.Text : null;
     }
 
     public static async Task<Target[]> Combine(IEnumerable<Target> ranges, IEnumerable<Marker> markers,
