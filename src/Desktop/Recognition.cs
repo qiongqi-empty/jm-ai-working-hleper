@@ -56,7 +56,7 @@ internal static class Recognition
                     if (rect.IsEmpty || rect.Width <= 0 || rect.Height <= 0) continue;
                     var point = new Point((int)Math.Round(rect.Right) - origin.X - 1, (int)(rect.Top + rect.Height / 2) - origin.Y);
                     if (box.Contains(point) && frame.HasInk(new(point.X - 10, point.Y - 7, 12, 14)))
-                        found.Add(new(MarkerResolver.Clean(name), point));
+                        found.Add(new(MarkerResolver.Clean(name), point, (int)Math.Round(rect.Left) - origin.X));
                 }
             }
             if (found.Count != 0) return found.Distinct().OrderBy(t => t.Caret.Y).ThenBy(t => t.Caret.X).ToList();
@@ -210,11 +210,21 @@ internal static class Recognition
         {
             try
             {
-                var element = AutomationElement.FromPoint(new System.Windows.Point(point.X + origin.X, point.Y + origin.Y));
-                var bounds = element.Current.BoundingRectangle;
-                if (element.Current.ControlType == ControlType.Text && bounds.Height <= row.Height && bounds.Contains(point.X + origin.X, point.Y + origin.Y) &&
-                    !string.IsNullOrWhiteSpace(element.Current.Name))
-                    return element.Current.Name;
+                var screen = new System.Windows.Point(point.X + origin.X, point.Y + origin.Y);
+                var element = AutomationElement.FromPoint(screen);
+                for (int depth = 0; element != null && depth < 3; depth++, element = TreeWalker.RawViewWalker.GetParent(element))
+                {
+                    var info = element.Current;
+                    var bounds = info.BoundingRectangle;
+                    if (bounds.Height > row.Height * 1.5 || !bounds.Contains(screen)) break;
+                    if (info.ControlType != ControlType.Text && info.ControlType != ControlType.ListItem &&
+                        info.ControlType != ControlType.Button) continue;
+                    string name = info.Name;
+                    string hint = info.HelpText;
+                    if (!string.IsNullOrWhiteSpace(name) && hint != null && hint.Length > name.Length &&
+                        hint.StartsWith(name.TrimEnd('…', '.'), StringComparison.Ordinal)) return hint;
+                    if (!string.IsNullOrWhiteSpace(name)) return name;
+                }
             }
             catch (Exception ex) when (ex is ElementNotAvailableException or InvalidOperationException or COMException or NotSupportedException or ArgumentException)
             {

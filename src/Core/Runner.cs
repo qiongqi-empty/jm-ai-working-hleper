@@ -2,7 +2,7 @@ using System.Drawing;
 
 namespace Assistant.Core;
 
-public record Target(string Name, Point Caret);
+public record Target(string Name, Point Caret, int? AtX = null);
 public record Candidate(string Name, Point Center, bool Uncertain = false);
 
 public interface ICanvas
@@ -10,8 +10,8 @@ public interface ICanvas
     IReadOnlyList<int> Unreadable => [];
     Task<Target[]> Scan(string[] ignore);
     Task<MenuResult> Open(Target item);
-    Task Choose(Candidate candidate);
-    void Dismiss();
+    Task<bool> Choose(Candidate candidate);
+    Task Dismiss();
 }
 
 public sealed class Runner(Workflow workflow, ICanvas canvas, Action<string> progress, CancellationToken token, Observation? expected = null)
@@ -91,7 +91,7 @@ public sealed class Runner(Workflow workflow, ICanvas canvas, Action<string> pro
                         selected = false;
                         occurrence = targets.Take(i).Count(t => t.Name == current.Name);
                         await Execute(step.Body!);
-                        if (menu.Length > 0) { canvas.Dismiss(); menu = []; }
+                        if (menu.Length > 0) { await canvas.Dismiss(); menu = []; }
                         if (!selected) skipped++;
                         current = null;
                     }
@@ -115,7 +115,12 @@ public sealed class Runner(Workflow workflow, ICanvas canvas, Action<string> pro
                     token.ThrowIfCancellationRequested();
                     var result = await canvas.Open(current);
                     menu = result.Candidates;
-                    if (menu.Length == 0) Skip($"等待 {PopupSearch.TimeoutMs / 1000} 秒，{result.Reason}");
+                    if (menu.Length == 0)
+                    {
+                        Skip($"等待 {PopupSearch.TimeoutMs / 1000} 秒，{result.Reason}");
+                        // A failed row detector does not mean the overlay is gone.
+                        await canvas.Dismiss();
+                    }
                     else progress($"「{current.Name}」{PopupSearch.Describe(menu)}");
                     break;
                 case "choose" when menu.Length > 0 && current != null:
@@ -124,13 +129,27 @@ public sealed class Runner(Workflow workflow, ICanvas canvas, Action<string> pro
                     if (index == -1)
                     {
                         Skip("没有唯一可确认的匹配项");
-                        canvas.Dismiss();
+                        await canvas.Dismiss();
                     }
                     else
                     {
                         int rank = References.Rank(current.Name, menu[index].Name);
-                        if (rank == 1) progress($"按省略显示「{menu[index].Name}」推断为智能超清 4K，无法核实隐藏部分。");
-                        await canvas.Choose(menu[index]);
+                        if (rank == 1 && targets.Any(t => t.Name != current.Name &&
+                            References.Rank(t.Name, menu[index].Name) > 0))
+                        {
+                            Skip("省略名称与本批多个素材相符，无法确认完整名称");
+                            await canvas.Dismiss();
+                            menu = [];
+                            break;
+                        }
+                        if (rank == 1) progress($"仅有一个可见前缀匹配「{menu[index].Name}」，隐藏部分无法核实，请复核引用。");
+                        if (!await canvas.Choose(menu[index]))
+                        {
+                            Skip("候选列表发生变化或点击后未关闭，未确认替换");
+                            await canvas.Dismiss();
+                            menu = [];
+                            break;
+                        }
                         progress($"已点击第 {index + 1} 行「{menu[index].Name}」，正在核对引用。");
                         // Slow rendering may leave the old text visible after a
                         // click. Re-read only, never submit the same click twice.
@@ -144,7 +163,11 @@ public sealed class Runner(Workflow workflow, ICanvas canvas, Action<string> pro
                             selected = true;
                             break;
                         }
-                        if (!selected) Skip("已点击但未确认替换，请核对该行");
+                        if (!selected)
+                        {
+                            Skip("已点击但未确认替换，请核对该行");
+                            await canvas.Dismiss();
+                        }
                     }
                     menu = [];
                     break;

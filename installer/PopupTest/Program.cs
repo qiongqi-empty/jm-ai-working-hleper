@@ -44,9 +44,9 @@ internal sealed class TestMenu : Form
     }
 
     private void Verify(LocalOcr ocr, Frame before, Frame after, Point caret, string wanted, int rows,
-        int index, Rectangle expected)
+        int index, Rectangle expected, int editorWidth = 666)
     {
-        var popup = after.OpenedMenu(caret, before, 666, out var issue) ?? throw new Exception(issue ?? "Missing popup");
+        var popup = after.OpenedMenu(caret, before, editorWidth, out var issue) ?? throw new Exception(issue ?? "Missing popup");
         if (popup.Rows.Length != rows) throw new Exception($"Wrong row count {popup.Rows.Length}");
         var result = Task.Run(async () => await PopupSearch.Wait(wanted,
             async () => await PopupReader.Read(after, popup, wanted, r => ocr.Read(after, r),
@@ -55,12 +55,17 @@ internal sealed class TestMenu : Form
         int row = PopupSearch.Choice(wanted, result.Candidates, out _);
         if (row != index) throw new Exception($"Wrong candidate index {row}");
         var point = result.Candidates[row].Center;
+        VerifyClick(point, expected);
+        Console.WriteLine($"PASS installed model and Windows message hit {wanted} row {row + 1}/{rows} at {point.X},{point.Y}");
+    }
+
+    private void VerifyClick(Point point, Rectangle expected)
+    {
         int coords = (point.Y << 16) | point.X;
         clicked = null;
         SendMessage(Handle, 0x201, 1, coords);
         SendMessage(Handle, 0x202, 0, coords);
         if (clicked is not Point hit || !expected.Contains(hit)) throw new Exception($"Incorrect destination: {clicked}");
-        Console.WriteLine($"PASS installed model and Windows message hit {wanted} row {row + 1}/{rows} at {point.X},{point.Y}");
     }
 
     [STAThread]
@@ -89,5 +94,31 @@ internal sealed class TestMenu : Form
             if (tile[i] != 0) canvas.Gray[(144 + i / 240) * width + 40 + i % 240] = tile[i];
         window.Verify(ocr, before, window.Render(canvas), new Point(259, 250),
             "庄园海选草坪", 1, 0, new Rectangle(92, 194, 84, 20));
+
+        const string village = "白沙湾村口晒谷场与村部";
+        var large = new Frame(1008, 500, new byte[1008 * 500]);
+        for (int y = 12; y < 477; y++) Array.Fill(large.Gray, (byte)30, y * large.Width + 142, 852);
+        var prior = window.Render(large);
+        var panel = prior.Editor();
+        var caret = new Point(373, 302);
+        var anchor = prior.PopupAnchor(new Target(village, caret), panel);
+        var label = Fixture("village.gray.gz", 300 * 110);
+        for (int i = 0; i < label.Length; i++)
+            if (label[i] != 0) large.Gray[(170 + i / 300) * large.Width + 14 + i % 300] = label[i];
+        var shown = window.Render(large);
+        window.Verify(ocr, prior, shown, anchor, village, 1, 0, new Rectangle(79, 232, 204, 25), panel.Width);
+
+        // Simulate a failed match and let the test form acknowledge the outside click.
+        var recovery = new PopupRecovery(prior, panel, anchor, caret);
+        var current = shown;
+        bool dismissed = recovery.Close(() => current, (_, area) =>
+        {
+            window.VerifyClick(new Point(area.Left + area.Width / 2, area.Top + area.Height / 2),
+                new Rectangle(420, 297, 552, 11));
+            current = prior;
+            return Task.CompletedTask;
+        }, () => throw new Exception("Unexpected Escape"), default, (_, _) => Task.CompletedTask).GetAwaiter().GetResult();
+        if (!dismissed) throw new Exception("Missing outside click");
+        Console.WriteLine("PASS installed recovery clicked inside the editor outside the popup");
     }
 }

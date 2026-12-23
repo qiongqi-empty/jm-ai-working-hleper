@@ -84,15 +84,23 @@ public static class References
         }
     }
 
-    // Exact names outrank full 4K exports. Infer a clipped suffix only when
-    // the entire base, separator and at least 智能 survive the truncation.
+    // Count full-width characters as two units. Do not promote a short
+    // prefix or an unmarked substring to a match.
+    internal static int DisplayUnits(string value) => value.Sum(c => c >= '\u2e80' ? 2 : 1);
+
     public static int Rank(string name, string candidate)
     {
         if (candidate == name) return 3;
-        if (!candidate.StartsWith(name + "_智能", StringComparison.Ordinal)) return 0;
-        string suffix = candidate[name.Length..];
-        if (Regex.IsMatch(suffix, @"\A_智能超清 *4[kK]\z")) return 2;
-        return Regex.IsMatch(suffix, @"\A_智能(?:超(?:清(?: *4)?)?)?(?:…+|\.{3})\z") ? 1 : 0;
+        if (candidate.StartsWith(name + "_智能", StringComparison.Ordinal) &&
+            Regex.IsMatch(candidate[name.Length..], @"\A_智能超清 *4[kK]\z")) return 2;
+
+        if (!candidate.EndsWith('…') && !candidate.EndsWith("...", StringComparison.Ordinal)) return 0;
+        string visible = candidate.TrimEnd('…', '.');
+        if (visible.StartsWith(name + "_智能", StringComparison.Ordinal) &&
+            Regex.IsMatch(visible[name.Length..], @"\A_智能(?:超(?:清(?: *4)?)?)?\z")) return 1;
+        if (DisplayUnits(name) < 18) return 0;
+        if (visible == name + "_" || visible == name + "_智") return 1;
+        return DisplayUnits(visible) >= 18 && name.StartsWith(visible, StringComparison.Ordinal) ? 1 : 0;
     }
 
     public static int Unique(string name, IReadOnlyList<string> candidates)
