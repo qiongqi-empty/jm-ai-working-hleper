@@ -19,6 +19,12 @@ if (args is ["--storyboards", var archive])
     return;
 }
 
+if (args is ["--separators", var folder])
+{
+    await SeparatorTests.Sweep(folder);
+    return;
+}
+
 if (args is ["--thresholds"])
 {
     await ThresholdStudy.Run();
@@ -315,6 +321,7 @@ using (var stream = new System.IO.Compression.GZipStream(compressed, System.IO.C
 using (var reader = new LocalOcr())
 {
     await StoryboardTests.Run(reader, Check);
+    await SeparatorTests.Run(reader, Check);
     await ReviewTests.Run(reader, Check);
     await NearestTests.Run(Check);
     await RemainingTests.Run(reader, Check);
@@ -555,6 +562,7 @@ sealed class FakeCanvas(params string[] names) : ICanvas
             "重名" => ["重名", "重名"],
             "缺失" => ["缺失-后缀"],
             "陆沉舟·冬装" => ["陆沉舟冬装"],
+            "许清禾·冬装" => ["许清禾-冬装"],
             _ => [item.Name + "-后缀", item.Name]
         };
         return Task.FromResult(new MenuResult(options.Select((name, i) => new Candidate(name, new(i, 0))).ToArray()));

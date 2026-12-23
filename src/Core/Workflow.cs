@@ -95,26 +95,35 @@ public static class References
         text.EndsWith('…') || text.EndsWith("...", StringComparison.Ordinal)
             ? text.TrimEnd('…', '.') : null;
 
-    // A middle dot can disappear from either OCR crop. Ignore at most
-    // one internal dot. Other separators, numbers and outfit names still matter.
-    private static bool MissingDot(string longer, string shorter)
+    // Only a single internal divider may be missing or misread. Never
+    // strip punctuation globally: that would also merge moved dividers,
+    // duplicate separators, numeric ranges and clipped names.
+    internal const string Separators = "·•‧∙⋅・.．。,，-‐‑‒–—―−－﹣_＿";
+    public const int SeparatorMatch = 3;
+    public static bool SeparatorVariant(string a, string b)
     {
-        if (longer.Length != shorter.Length + 1) return false;
-        int dot = longer.IndexOf('·');
-        return dot > 0 && dot < longer.Length - 1 && !shorter.Contains('·') &&
-            char.IsLetterOrDigit(longer[dot - 1]) && char.IsLetterOrDigit(longer[dot + 1]) &&
-            longer.AsSpan(0, dot).SequenceEqual(shorter.AsSpan(0, dot)) &&
-            longer.AsSpan(dot + 1).SequenceEqual(shorter.AsSpan(dot));
+        if (Math.Abs(a.Length - b.Length) > 1 || a == b ||
+            VisiblePrefix(a) != null || VisiblePrefix(b) != null) return false;
+        if (a.Length < b.Length) (a, b) = (b, a);
+        int i = 0;
+        while (i < b.Length && a[i] == b[i]) i++;
+        if (i == 0 || i >= a.Length - 1 || !Separators.Contains(a[i])) return false;
+        bool replaced = a.Length == b.Length;
+        if (replaced && !Separators.Contains(b[i])) return false;
+        // Retain the previous middle-dot omission rule for alphanumeric labels.
+        bool valid = !replaced && a[i] == '·'
+            ? char.IsLetterOrDigit(a[i - 1]) && char.IsLetterOrDigit(a[i + 1]) && !b.Contains('·')
+            : char.IsLetter(a[i - 1]) && char.IsLetter(a[i + 1]);
+        return valid && a.AsSpan(i + 1).SequenceEqual(b.AsSpan(replaced ? i + 1 : i));
     }
 
-    public const int DotMatch = 3;
     public static int Rank(string name, string candidate)
     {
         if (candidate == name) return 4;
-        if ((MissingDot(name, candidate) || MissingDot(candidate, name)) &&
-            VisiblePrefix(candidate) == null && VisiblePrefix(name) == null) return DotMatch;
-        if (candidate.StartsWith(name + "_智能", StringComparison.Ordinal) &&
-            Regex.IsMatch(candidate[name.Length..], @"\A_智能超清 *4[kK]\z")) return 2;
+        if (SeparatorVariant(name, candidate)) return SeparatorMatch;
+        if (candidate.Length > name.Length && candidate.StartsWith(name, StringComparison.Ordinal) &&
+            Separators.Contains(candidate[name.Length]) &&
+            Regex.IsMatch(candidate[(name.Length + 1)..], @"\A智能超清 *4[kK]\z")) return 2;
 
         string? visible = VisiblePrefix(candidate);
         if (visible == null) return 0;
@@ -125,7 +134,7 @@ public static class References
             Regex.IsMatch(visible[name.Length..], @"\A_智能(?:超(?:清(?: *4)?)?)?\z")) return 1;
 
         if (DisplayUnits(name) < 18) return 0;
-        int split = name.LastIndexOfAny(['_', '-', '－', '—', '·', '（', '(', '/', ' ']);
+        int split = name.AsSpan().LastIndexOfAny(Separators + "（(/ ");
         if (visible == name + "_" || visible == name + "_智") return split < 0 ? 1 : 0;
 
         // A clipped original must be a strict prefix. If its entire name

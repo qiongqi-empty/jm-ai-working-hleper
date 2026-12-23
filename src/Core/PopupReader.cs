@@ -109,6 +109,7 @@ public static class PopupReader
             // Also check an apparent exact match: OCR may have dropped
             // the costume qualifier, punctuation or a trailing digit.
             string? full = browserName?.Invoke(row, point);
+            string? visualReading = null;
             if (!string.IsNullOrWhiteSpace(full))
             {
                 full = MarkerResolver.Clean(full);
@@ -116,7 +117,17 @@ public static class PopupReader
             }
             else
             {
-                double minimum = target.Length <= 3 && text == target ? .90 : .82;
+                if (!clipped && reading.Confidence >= .70 && target.AsSpan().IndexOfAny(References.Separators) >= 0 &&
+                    CharacterReview.OneDifference(target, model))
+                {
+                    text = frame.ReviewDash(ink, glyph, model);
+                    if (text != model) visualReading = model;
+                }
+                // A separator-only mismatch uses the same confidence floor
+                // as the unique low-confidence path. Keep the literal reading
+                // so a later exact result or another variant can still win.
+                bool separator = !clipped && (visualReading != null || References.SeparatorVariant(target, text));
+                double minimum = separator ? .70 : target.Length <= 3 && text == target ? .90 : .82;
                 if (reading.Confidence < minimum || string.IsNullOrWhiteSpace(text) ||
                     (References.Rank(target, text) == 0 && !longer && !clipped))
                 {
@@ -137,8 +148,7 @@ public static class PopupReader
                 if (text == target && !han && ink.Width / glyph > References.DisplayUnits(target) / 2.0 + 1.2)
                     text = "";
             }
-            string? visualReading = null;
-            if (prompt != null && !longer && !clipped && References.VisiblePrefix(text) == null)
+            if (visualReading == null && prompt != null && !longer && !clipped && References.VisiblePrefix(text) == null)
                 (text, visualReading) = prompt.Verify(frame, ink, target, text, model,
                     !string.IsNullOrWhiteSpace(full), reading.Confidence < .82);
             // For two Han characters, require an exact transcription AND

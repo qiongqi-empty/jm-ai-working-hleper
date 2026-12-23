@@ -135,8 +135,7 @@ internal static class Recognition
             }
             catch (Exception ex) when (ex is ElementNotAvailableException or InvalidOperationException or COMException or NotSupportedException or ArgumentException) { }
 
-            if (marker.ConfirmedName != null) return marker.ConfirmedName;
-            var builtIn = MarkerResolver.Local(marker, box,
+            var builtIn = frame.ReadMarkerName(marker, box,
                 pad => ReadLocal(frame, marker.Label, warning, pad));
             if (builtIn != null) return builtIn;
             // Tight crop excludes both punctuation marks and the surrounding

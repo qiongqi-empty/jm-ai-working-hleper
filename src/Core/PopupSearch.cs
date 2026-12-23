@@ -26,6 +26,15 @@ public static class PopupSearch
         // Width can exclude an exact match but not another 4K export.
         uncertain = rows.Any(c => c.Uncertain) ||
             (index >= 0 && rows[index].Name != name && rows.Any(c => c.Name.Length == 0));
+        if (index >= 0 && References.SeparatorVariant(name, rows[index].Name))
+        {
+            // Another truncated row can hide the literal name. A visible
+            // different outfit, however, does not make this row ambiguous.
+            if (rows.Any(r => References.VisiblePrefix(r.Name) is { } stem &&
+                (name.StartsWith(stem, StringComparison.Ordinal) ||
+                 rows[index].Name.StartsWith(stem, StringComparison.Ordinal))))
+                uncertain = true;
+        }
         if (index >= 0 && References.Rank(name, rows[index].Name) == 1)
         {
             string visible = References.VisiblePrefix(rows[index].Name)!;
@@ -88,12 +97,13 @@ public static class PopupSearch
                         if (previous != current || previousRows == null || !previousRows.SequenceEqual(rows))
                             unchangedSince = elapsed;
                         else if (timeoutMs >= 2000 && elapsed >= 2000 && elapsed - unchangedSince >= 600 &&
-                            (!current.Nearest || remaining <= 0)) return new(rows);
+                            (remaining <= 0 || (!current.Nearest && !References.SeparatorVariant(name, current.Name)))) return new(rows);
                     }
                     else if (remaining <= 0 || previous == current) return new(rows);
                 }
                 reason = Describe(rows) + (current != null && timeoutMs < 2000 ? "备选项需要至少 2 秒复核，请调高素材弹窗最长等待" :
                     current != null ? "备选列表尚未稳定，未确认唯一匹配" :
+                    index < 0 && rows.Count(c => References.SeparatorVariant(name, c.Name)) > 1 ? "仅分隔符不同的候选有多项，无法唯一确认" :
                     !uncertain && index < 0 && rows.Any(c => References.Rank(name, c.Name) > 0) ? "列表中有多个同名候选" :
                     uncertain && !rows.Any(c => c.Uncertain && c.Name.Length > 0)
                         ? "存在未读清或同前缀候选，无法排除重名" : Difference(name, rows));

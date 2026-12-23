@@ -82,7 +82,7 @@ static class ReviewTests
                 $"one confirmed substitution per segment {separator}");
         }
         foreach (var (name, other) in new[] {
-            ("小张", "小李"), ("林知夏·冬装", "林知夏·夏装"), ("林知夏-礼服", "林知夏·礼服"),
+            ("小张", "小李"), ("林知夏·冬装", "林知夏·夏装"), ("林知夏-礼服", "林知夏·礼帽"),
             ("林知夏", "林如霞"), ("林知夏1", "林知夏2"), ("林知夏", "林知夏…"),
             ("林知夏·冬装", "林如夏冬装"), ("林知夏-礼服", "林知夏-礼…") })
             check(PopupSearch.Choice(name, await Read(name, other), out _) < 0, $"no spelling inference {name} vs {other}");
