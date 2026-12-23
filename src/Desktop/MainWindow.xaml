@@ -6,6 +6,24 @@
    <Setter Property="Background" Value="White"/><Setter Property="CornerRadius" Value="14"/><Setter Property="BorderThickness" Value="1"/>
    <Setter Property="BorderBrush" Value="#E4E8F3"/><Setter Property="Padding" Value="18"/>
   </Style>
+  <BooleanToVisibilityConverter x:Key="ShowIf"/>
+  <Style x:Key="PickRow" TargetType="Button">
+   <Setter Property="Cursor" Value="Hand"/>
+   <Setter Property="Background" Value="Transparent"/>
+   <Setter Property="Template">
+    <Setter.Value>
+     <ControlTemplate TargetType="Button">
+      <Border Background="{TemplateBinding Background}" CornerRadius="8" Padding="8,7" x:Name="Surface">
+       <ContentPresenter/>
+      </Border>
+      <ControlTemplate.Triggers>
+       <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Surface" Property="Background" Value="#EDEBFF"/></Trigger>
+       <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="Surface" Property="Background" Value="#EDEBFF"/></Trigger>
+      </ControlTemplate.Triggers>
+     </ControlTemplate>
+    </Setter.Value>
+   </Setter>
+  </Style>
   <Style x:Key="Tab" TargetType="RadioButton">
    <Setter Property="Cursor" Value="Hand"/>
    <Setter Property="Foreground" Value="{StaticResource Muted}"/>
@@ -58,7 +76,7 @@
    <StackPanel>
     <Border Style="{StaticResource Paper}" Background="#F0EFFF" Margin="0,0,0,10">
      <DockPanel>
-      <Button DockPanel.Dock="Right" Content="打开工作流组   →" Click="ReviewStory" Style="{StaticResource Primary}" VerticalAlignment="Center"/>
+      <Button DockPanel.Dock="Right" x:Name="OpenGroup" Content="打开工作流组   →" Click="ReviewStory" Style="{StaticResource Primary}" VerticalAlignment="Center"/>
       <Button DockPanel.Dock="Right" Content="设置" Click="EditOffset" Background="Transparent" Foreground="{StaticResource Accent}" VerticalAlignment="Center" Margin="0,0,12,0"/>
       <StackPanel>
        <TextBlock x:Name="GroupName" Style="{StaticResource Heading}"/>
@@ -148,7 +166,17 @@
     <Border Style="{StaticResource Paper}" Padding="10">
      <DockPanel><TextBlock Text="段落" Style="{StaticResource Heading}" DockPanel.Dock="Top" Margin="5,0,0,10"/>
       <ListBox x:Name="Shots" BorderThickness="0" SelectionChanged="ShotChanged" ScrollViewer.HorizontalScrollBarVisibility="Disabled">
-       <ListBox.ItemTemplate><DataTemplate><TextBlock Text="{Binding}" Padding="3,7" TextWrapping="Wrap" MaxHeight="64"/></DataTemplate></ListBox.ItemTemplate>
+       <ListBox.ItemTemplate>
+        <DataTemplate>
+         <DockPanel Margin="3,7" ToolTip="{Binding Hint}">
+          <Border DockPanel.Dock="Left" Width="17" Height="17" Margin="0,1,6,0" CornerRadius="9"
+                  Background="#C95216" VerticalAlignment="Top" Visibility="{Binding Problem, Converter={StaticResource ShowIf}}">
+           <TextBlock AutomationProperties.AutomationId="ShotProblem" Text="!" Foreground="White" FontSize="12" FontWeight="Bold" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+          </Border>
+          <TextBlock Text="{Binding Title}" TextWrapping="Wrap" MaxHeight="64"/>
+         </DockPanel>
+        </DataTemplate>
+       </ListBox.ItemTemplate>
       </ListBox>
      </DockPanel>
     </Border>
@@ -160,22 +188,78 @@
     </Border>
     <Border Grid.Column="2" Style="{StaticResource Paper}" Padding="14">
      <DockPanel>
-      <TextBlock Text="本段素材" Style="{StaticResource Heading}" DockPanel.Dock="Top"/>
+      <StackPanel Orientation="Horizontal" DockPanel.Dock="Top">
+       <TextBlock Text="本段素材" Style="{StaticResource Heading}"/>
+       <Border x:Name="AssetBadge" Width="18" Height="18" CornerRadius="9" Margin="8,0,0,0" Visibility="Collapsed">
+        <TextBlock x:Name="AssetStatus" Foreground="White" FontFamily="Segoe UI Symbol" FontWeight="Bold" FontSize="13" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+       </Border>
+      </StackPanel>
       <TextBlock x:Name="AssetHint" DockPanel.Dock="Top" Margin="0,6,0,8" Foreground="{StaticResource Muted}" TextWrapping="Wrap" FontSize="12"/>
       <Button DockPanel.Dock="Bottom" Content="指定对应图片" Click="LinkAsset" Margin="0,8,0,0"/>
-      <ListBox x:Name="Assets" BorderThickness="0" ScrollViewer.HorizontalScrollBarVisibility="Disabled">
+      <ListBox x:Name="Assets" BorderThickness="0" ScrollViewer.HorizontalScrollBarVisibility="Disabled" HorizontalContentAlignment="Stretch">
        <ListBox.ItemTemplate><DataTemplate>
-        <StackPanel Margin="0,5">
-         <TextBlock Text="{Binding Name}" FontWeight="SemiBold" TextWrapping="Wrap"/>
-         <TextBlock Text="{Binding Status}" FontSize="12" Foreground="{StaticResource Accent}" Margin="0,3,0,0"/>
-         <TextBlock Text="{Binding}" TextTrimming="CharacterEllipsis" ToolTip="{Binding}" FontSize="11" Foreground="{StaticResource Muted}"/>
-        </StackPanel>
+        <Button Style="{StaticResource PickRow}" Click="PickAsset" ToolTip="{Binding}" AutomationProperties.AutomationId="PickAsset" AutomationProperties.Name="{Binding Name}">
+         <StackPanel>
+          <DockPanel>
+           <TextBlock DockPanel.Dock="Right" Text="{Binding Status}" FontSize="12" Margin="6,1,0,0">
+            <TextBlock.Style>
+             <Style TargetType="TextBlock">
+              <Setter Property="Foreground" Value="#087653"/>
+              <Style.Triggers><DataTrigger Binding="{Binding Resolved}" Value="False"><Setter Property="Foreground" Value="#BF4713"/></DataTrigger></Style.Triggers>
+             </Style>
+            </TextBlock.Style>
+           </TextBlock>
+           <TextBlock Text="{Binding Name}" FontWeight="SemiBold" TextWrapping="Wrap"/>
+          </DockPanel>
+          <TextBlock Text="{Binding Detail}" TextTrimming="CharacterEllipsis" FontSize="12" Margin="0,3,0,0" Foreground="{StaticResource Muted}"/>
+         </StackPanel>
+        </Button>
        </DataTemplate></ListBox.ItemTemplate>
       </ListBox>
      </DockPanel>
     </Border>
    </Grid>
   </DockPanel>
+  <Popup x:Name="AssetPopup" Placement="Left" StaysOpen="False" AllowsTransparency="True"
+         PopupAnimation="Fade" Closed="PickerClosed">
+   <Border Width="344" Background="White" CornerRadius="14" Padding="12" Margin="12" BorderThickness="1" BorderBrush="#DADFEF"
+           TextElement.FontFamily="Microsoft YaHei UI" TextElement.FontSize="13" TextElement.Foreground="{StaticResource Ink}" PreviewKeyDown="PickerKey">
+    <Border.Effect><DropShadowEffect BlurRadius="16" ShadowDepth="3" Opacity=".16"/></Border.Effect>
+    <StackPanel>
+     <DockPanel Margin="3,0,0,0">
+      <Button DockPanel.Dock="Right" Content="×" Click="ClosePicker" Background="Transparent" Padding="9,1" FontSize="18" ToolTip="关闭"/>
+      <TextBlock x:Name="PickerTitle" FontSize="15" FontWeight="SemiBold" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+     </DockPanel>
+     <TextBox x:Name="AssetQuery" TextChanged="QueryChanged" MaxLength="80" Padding="9,6" Margin="2,8,2,5"
+              BorderBrush="#CCD1E8" ToolTip="输入文件名的任意一部分" AutomationProperties.Name="搜索素材文件名"/>
+     <TextBlock x:Name="SearchHint" Foreground="{StaticResource Muted}" Margin="5,3,0,5" FontSize="12" TextWrapping="Wrap"/>
+     <ScrollViewer x:Name="SuggestionScroll" MaxHeight="245" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+      <ItemsControl x:Name="Suggestions">
+       <ItemsControl.ItemTemplate><DataTemplate>
+        <Button Style="{StaticResource PickRow}" Click="BindSuggestion" ToolTip="{Binding Path}" AutomationProperties.Name="{Binding Name}" AutomationProperties.AutomationId="BindSuggestion">
+         <DockPanel>
+          <Border DockPanel.Dock="Left" Width="38" Height="38" Background="#EFEEFF" CornerRadius="6" Margin="0,0,10,0">
+           <Grid>
+            <TextBlock Text="图" HorizontalAlignment="Center" VerticalAlignment="Center" Foreground="{StaticResource Accent}"/>
+            <Image Source="{Binding Preview}" Stretch="UniformToFill" Width="38" Height="38"/>
+           </Grid>
+          </Border>
+          <StackPanel VerticalAlignment="Center">
+           <TextBlock Text="{Binding Name}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
+           <TextBlock Text="{Binding Location}" FontSize="11" Foreground="{StaticResource Muted}" TextTrimming="CharacterEllipsis" Margin="0,2,0,0" FlowDirection="LeftToRight"/>
+          </StackPanel>
+         </DockPanel>
+        </Button>
+       </DataTemplate></ItemsControl.ItemTemplate>
+      </ItemsControl>
+     </ScrollViewer>
+     <DockPanel Margin="0,8,0,0" LastChildFill="False">
+      <Button x:Name="UnbindAsset" Content="解除绑定" Foreground="#AD431A" Background="#FFF2EC" Click="ClearBinding" Padding="11,6"/>
+      <Button DockPanel.Dock="Right" Content="浏览其他图片…" Click="LinkAsset" Padding="11,6"/>
+     </DockPanel>
+    </StackPanel>
+   </Border>
+  </Popup>
   <Grid x:Name="Inbox" Grid.Row="2" Grid.RowSpan="2" Visibility="Collapsed" Margin="0,18,0,0">
    <Grid.ColumnDefinitions><ColumnDefinition Width="4*"/><ColumnDefinition Width="5*"/></Grid.ColumnDefinitions>
    <Border Style="{StaticResource Paper}">

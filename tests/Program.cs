@@ -102,6 +102,7 @@ Check(!Shortcuts.Valid("Ctrl+Ctrl+K") && !Shortcuts.Valid("Alt+F4") && !Shortcut
 var source = File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "reference.json"));
 var workflow = Workflow.Parse(source);
 await StudioTests.Check(Check);
+await BindingTests.Check(Check);
 await BatchTests.Run(workflow, Check);
 Check(Workflow.Parse(source.Replace("F9", "")).Hotkey == "", "import workflow without key");
 Check(Workflow.Parse(source.Replace("F9", "Alt+Shift+P")).Hotkey == "Alt+Shift+P", "import three-key workflow");

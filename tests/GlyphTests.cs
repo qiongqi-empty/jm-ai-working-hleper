@@ -33,7 +33,7 @@ static class GlyphTests
             return tile;
         }
         using var strokes = Open("strokes");
-        int verified = 0, blankVerified = 0;
+        int verified = 0, blankVerified = 0, boundRecovered = 0;
         foreach (int size in new[] { 11, 14, 16, 18 })
             foreach (string weight in new[] { "Regular", "Bold" })
                 foreach (string pair in new[] { "未末", "土士", "日目", "千干", "己已", "白百", "渔鱼", "媳娘", "娃姓", "天夫" })
@@ -43,6 +43,14 @@ static class GlyphTests
                     var different = Tile(strokes);
                     var proof = Prompt(before, size, wanted);
                     var popup = new Popup(new(0, 0, (int)Math.Round(240 * size / 14.0), 88), [before.Area]);
+                    var binding = new BoundGlyphs(wanted, (value, _) => [value == wanted ? before : different]);
+                    async Task<Candidate> Bound(Frame pixels, string? browser = null) =>
+                        (await PopupReader.Read(pixels, popup, wanted, _ => new Reading(wrong, .99),
+                            (_, _) => Task.FromResult<string?>(null), default, (_, _) => browser, binding: binding)).Single();
+                    var fixedRow = await Bound(before);
+                    if (fixedRow.VerifiedBinding && fixedRow.Name == wanted && fixedRow.VisualReading == wrong) boundRecovered++;
+                    if ((await Bound(different)).Name == wanted || (await Bound(before, wrong)).Name == wanted)
+                        throw new Exception($"Binding verification failed {pair} {size} {weight}");
                     async Task<bool> Select(Frame tile, bool collapse = false, bool blank = false)
                     {
                         var rows = await PopupReader.Read(tile, popup, wanted, _ => blank ? new Reading("", 0) : new Reading(collapse ? wanted : wrong, .98),
@@ -56,6 +64,7 @@ static class GlyphTests
                     if (await Select(before)) verified++;
                     else Console.WriteLine($"Skipped {pair} {size} {weight}");
                 }
+        check(boundRecovered == 80, $"bound glyphs recover {boundRecovered}/80 misreads, reject all different strokes and conflicting browser titles");
         check(blankVerified == 80, $"single unreadable short names recover {blankVerified}/80 and reject different strokes");
         check(verified == 80, "80 short names recover with identical glyphs and reject real stroke differences");
         PromptGlyphs? example = null;

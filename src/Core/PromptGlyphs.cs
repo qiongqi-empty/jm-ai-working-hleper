@@ -55,7 +55,7 @@ public sealed class PromptGlyphs
     // Per-cell zero-mean correlation removes the normal/hover background.
     // Search one pixel around each origin for antialiasing/rounding. Never
     // stretch a shorter name or drop a trailing glyph to get a better score.
-    private static double Score(Frame before, Frame after, Rectangle cell, int x, int y)
+    internal static double Score(Frame before, Frame after, Rectangle cell, int x, int y)
     {
         if (!after.Area.Contains(new Rectangle(x, y, cell.Width, cell.Height))) return 0;
         double a = 0, b = 0, aa = 0, bb = 0, ab = 0;

@@ -129,11 +129,13 @@ internal sealed partial class JimengCanvas : IEpisodeCanvas
         editor = beforeOpen.Editor();
         anchor = beforeOpen.PopupAnchor(item, editor);
         if (beforeOpen.Menu(anchor) != null) throw new InvalidOperationException("请先关闭已有的素材弹窗。");
-        var prompt = PromptGlyphs.Capture(beforeOpen, editor, item);
+        // A renamed binding needs its own reference, independent of the prompt crop.
+        var binding = item.Name == item.PopupName ? null : new BoundGlyphs(item.PopupName, Recognition.RenderLabel);
+        var prompt = item.Name == item.PopupName ? PromptGlyphs.Capture(beforeOpen, editor, item) : null;
         // Only check the text immediately left of the caret, avoiding its blink.
         await Click(caret, new(caret.X - 22, caret.Y - 6, 20, 12));
         string? locationIssue = null;
-        var result = await PopupSearch.Wait(item.Name, async () =>
+        var result = await PopupSearch.Wait(item.PopupName, async () =>
         {
             Guard();
             var after = Recognition.Capture(window);
@@ -145,7 +147,7 @@ internal sealed partial class JimengCanvas : IEpisodeCanvas
             }
             locationIssue = null;
             snapshot = after;
-            return await Recognition.Labels(after, popup, window.Location, item.Name, prompt, WarnOnce, token);
+            return await Recognition.Labels(after, popup, window.Location, item.PopupName, prompt, WarnOnce, token, binding);
         }, token, timeoutSeconds: timeoutSeconds);
         if (result.Candidates.Length == 0 && popup == null)
         {

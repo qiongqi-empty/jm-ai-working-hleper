@@ -20,6 +20,33 @@ internal static class Recognition
         using var image = new Bitmap(region.Width, region.Height, PixelFormat.Format32bppArgb);
         using (var graphics = Graphics.FromImage(image))
             graphics.CopyFromScreen(region.Location, Point.Empty, region.Size);
+        return Grayscale(image);
+    }
+
+    internal static IEnumerable<Frame> RenderLabel(string name, int size)
+    {
+        using var bitmap = new Bitmap(size * (name.Length + 2), size * 3, PixelFormat.Format32bppArgb);
+        using var graphics = Graphics.FromImage(bitmap);
+        using var format = StringFormat.GenericTypographic;
+        foreach (var style in new[] { FontStyle.Regular, FontStyle.Bold })
+        {
+            using var font = new Font("Microsoft YaHei UI", size, style, GraphicsUnit.Pixel);
+            if (!font.Name.Equals("Microsoft YaHei UI", StringComparison.OrdinalIgnoreCase) && font.Name != "微软雅黑 UI")
+                yield break;
+            foreach (var hint in new[] { System.Drawing.Text.TextRenderingHint.ClearTypeGridFit,
+                System.Drawing.Text.TextRenderingHint.AntiAliasGridFit, System.Drawing.Text.TextRenderingHint.AntiAlias })
+            {
+                graphics.Clear(Color.FromArgb(38, 38, 38));
+                graphics.TextRenderingHint = hint;
+                graphics.DrawString(name, font, Brushes.White, size, size / 2f, format);
+                yield return Grayscale(bitmap);
+            }
+        }
+    }
+
+    private static Frame Grayscale(Bitmap image)
+    {
+        var region = new Rectangle(Point.Empty, image.Size);
         var data = image.LockBits(new(Point.Empty, region.Size), ImageLockMode.ReadOnly, image.PixelFormat);
         var pixels = new byte[data.Stride * data.Height];
         Marshal.Copy(data.Scan0, pixels, 0, pixels.Length);
@@ -212,7 +239,7 @@ internal static class Recognition
     }
 
     internal static Task<Candidate[]> Labels(Frame frame, Popup popup, Point origin, string target,
-        PromptGlyphs? prompt, Action<string> warning, CancellationToken token)
+        PromptGlyphs? prompt, Action<string> warning, CancellationToken token, BoundGlyphs? binding = null)
     {
         string? BrowserName(Rectangle row, Point point)
         {
@@ -258,6 +285,6 @@ internal static class Recognition
         }
 
         return PopupReader.Read(frame, popup, target, row => ReadLocal(frame, row, warning), Alternative, token, BrowserName, prompt,
-            (row, padding) => ReadLocal(frame, row, warning, padding));
+            (row, padding) => ReadLocal(frame, row, warning, padding), binding);
     }
 }
