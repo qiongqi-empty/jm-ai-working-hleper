@@ -24,6 +24,8 @@ jobs:
           dotnet-version: 10.0.x
       - name: Check matching, recovery and automation
         run: dotnet run --project tests -c Release
+      - name: Check 672 single-row originals and near-name counterexamples
+        run: dotnet run --project tests -c Release --no-build -- --thresholds
       - name: Exercise the OCR model on 560 generated images
         run: |
           sudo apt-get update
