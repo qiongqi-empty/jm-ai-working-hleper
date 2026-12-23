@@ -12,12 +12,13 @@ public interface ICanvas
 {
     IReadOnlyList<int> Unreadable => [];
     Task<Target[]> Scan(string[] ignore);
-    Task<MenuResult> Open(Target item);
+    Task<MenuResult> Open(Target item, int timeoutSeconds);
     Task<bool> Choose(Candidate candidate);
     Task Dismiss();
 }
 
-public sealed class Runner(Workflow workflow, ICanvas canvas, Action<string> progress, CancellationToken token, Observation? expected = null)
+public sealed class Runner(Workflow workflow, ICanvas canvas, Action<string> progress, CancellationToken token, Observation? expected = null,
+    int popupTimeoutSeconds = PopupSearch.DefaultTimeoutSeconds)
 {
     public bool AllReplaced => targets.Length > 0 && targets.Length == successes && scanIssue == null;
     private int budget = 1500;
@@ -114,13 +115,13 @@ public sealed class Runner(Workflow workflow, ICanvas canvas, Action<string> pro
                     current = fresh[occurrence];
                     freshCount = fresh.Length;
                     unreadableBefore = canvas.Unreadable.Count;
-                    progress($"正在匹配「{current.Name}」，等待候选加载（最多 {PopupSearch.TimeoutMs / 1000} 秒）。");
+                    progress($"正在匹配「{current.Name}」，等待候选加载（最多 {popupTimeoutSeconds} 秒）。");
                     token.ThrowIfCancellationRequested();
-                    var result = await canvas.Open(current);
+                    var result = await canvas.Open(current, popupTimeoutSeconds);
                     menu = result.Candidates;
                     if (menu.Length == 0)
                     {
-                        Skip($"等待 {PopupSearch.TimeoutMs / 1000} 秒，{result.Reason}");
+                        Skip($"等待 {popupTimeoutSeconds} 秒，{result.Reason}");
                         // A failed row detector does not mean the overlay is gone.
                         await canvas.Dismiss();
                     }

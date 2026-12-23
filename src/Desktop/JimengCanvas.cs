@@ -122,7 +122,7 @@ internal sealed class JimengCanvas : ICanvas
         progress(message);
     }
 
-    public async Task<MenuResult> Open(Target item)
+    public async Task<MenuResult> Open(Target item, int timeoutSeconds)
     {
         caret = item.Caret;
         beforeOpen = snapshot!;
@@ -146,7 +146,7 @@ internal sealed class JimengCanvas : ICanvas
             locationIssue = null;
             snapshot = after;
             return await Recognition.Labels(after, popup, window.Location, item.Name, prompt, WarnOnce, token);
-        }, token);
+        }, token, timeoutSeconds: timeoutSeconds);
         if (result.Candidates.Length == 0 && popup == null)
         {
             Guard();

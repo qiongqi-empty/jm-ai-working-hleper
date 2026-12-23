@@ -8,7 +8,9 @@ public record MenuResult(Candidate[] Candidates, string? Reason = null);
 // loaded list. Keep polling the same click until a readable exact match arrives.
 public static class PopupSearch
 {
-    public const int TimeoutMs = 4000;
+    public const int DefaultTimeoutSeconds = 3;
+    public const int MaxTimeoutSeconds = 60;
+    public static bool ValidTimeout(int seconds) => seconds is >= 1 and <= MaxTimeoutSeconds;
     private const int IntervalMs = 120;
 
     public static string Describe(Candidate[] rows)
@@ -53,8 +55,11 @@ public static class PopupSearch
     }
 
     public static async Task<MenuResult> Wait(string name, Func<Task<Candidate[]?>> sample,
-        CancellationToken token, Func<long>? milliseconds = null, Func<int, CancellationToken, Task>? delay = null)
+        CancellationToken token, Func<long>? milliseconds = null, Func<int, CancellationToken, Task>? delay = null,
+        int timeoutSeconds = DefaultTimeoutSeconds)
     {
+        if (!ValidTimeout(timeoutSeconds)) throw new ArgumentOutOfRangeException(nameof(timeoutSeconds));
+        int timeoutMs = timeoutSeconds * 1000;
         var clock = Stopwatch.StartNew();
         milliseconds ??= () => clock.ElapsedMilliseconds;
         delay ??= Task.Delay;
@@ -67,7 +72,7 @@ public static class PopupSearch
             token.ThrowIfCancellationRequested();
             var rows = await sample();
             token.ThrowIfCancellationRequested();
-            long remaining = TimeoutMs - milliseconds();
+            long remaining = timeoutMs - milliseconds();
             Candidate? current = null;
             if (rows is { Length: > 0 })
             {
@@ -82,11 +87,12 @@ public static class PopupSearch
                         long elapsed = milliseconds();
                         if (previous != current || previousRows == null || !previousRows.SequenceEqual(rows))
                             unchangedSince = elapsed;
-                        else if (elapsed >= 2000 && elapsed - unchangedSince >= 600) return new(rows);
+                        else if (timeoutMs >= 2000 && elapsed >= 2000 && elapsed - unchangedSince >= 600) return new(rows);
                     }
                     else if (remaining <= 0 || previous == current) return new(rows);
                 }
-                reason = Describe(rows) + (current != null ? "备选列表尚未稳定，未确认唯一匹配" :
+                reason = Describe(rows) + (current != null && timeoutMs < 2000 ? "备选项需要至少 2 秒复核，请调高素材弹窗最长等待" :
+                    current != null ? "备选列表尚未稳定，未确认唯一匹配" :
                     !uncertain && index < 0 && rows.Any(c => References.Rank(name, c.Name) > 0) ? "列表中有多个同名候选" :
                     uncertain && !rows.Any(c => c.Uncertain && c.Name.Length > 0)
                         ? "存在未读清或同前缀候选，无法排除重名" : Difference(name, rows));

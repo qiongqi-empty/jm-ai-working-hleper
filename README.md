@@ -4,7 +4,7 @@
 
 [下载最新版本](https://github.com/qiongqi-empty/jm-ai-working-hleper/releases/latest) · [识别案例库](docs/cases/README.md) · [历史版本](https://github.com/qiongqi-empty/jm-ai-working-hleper/releases)
 
-请在 Assets 中选择带版本号的 `AIWorkAssistant-vX.Y.Z-Setup-x64.exe`。启动后，可在助手标题栏核对版本。每个标记只点一次，助手会在 4 秒内持续检查候选，无需反复按 F9。
+请在 Assets 中选择带版本号的 `AIWorkAssistant-vX.Y.Z-Setup-x64.exe`。启动后，可在助手标题栏核对版本。每个标记只点一次，助手会持续检查候选，确认后立即选择。默认每项最多等 3 秒，可在「自动引用素材 → 设置 → 素材弹窗最长等待」中修改。
 
 全自动默认关闭，仅在前台确认即梦画布网址且内容稳定后点击。启用工作流后按 **Ctrl+F9** 开关全自动，按 **F9** 可中止当前批次。在设置里点击任一快捷键框录入组合键，按回车可以清空。缩放适配、提示词和弹窗的中文识别均在本机进行。助手会在运行记录中显示候选、点击行号和跳过原因。
 

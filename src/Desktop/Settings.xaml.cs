@@ -15,7 +15,8 @@ public partial class Settings : Window
         Heading.Text = entry.Definition.Name;
         RunKey.Text = entry.Key;
         ToggleKey.Text = entry.ToggleKey;
-        TogglePanel.Visibility = entry.IsReference ? Visibility.Visible : Visibility.Collapsed;
+        PopupTimeout.Text = entry.PopupTimeoutSeconds.ToString();
+        PopupPanel.Visibility = TogglePanel.Visibility = entry.IsReference ? Visibility.Visible : Visibility.Collapsed;
         if (entry.Continuous) Manual.Content = "全自动已开启，快捷键可停止或手动重试";
         Manual.IsChecked = !entry.Automatic;
         Auto.IsChecked = entry.Automatic;
@@ -47,8 +48,17 @@ public partial class Settings : Window
             Feedback.Text = "运行和全自动开关不能使用同一快捷键。";
             return;
         }
+        int timeout = Result.PopupTimeoutSeconds;
+        if (Result.IsReference && !Entry.TryPopupTimeout(PopupTimeout.Text, out timeout))
+        {
+            Feedback.Text = $"请填写 1 至 {PopupSearch.MaxTimeoutSeconds} 之间的整数秒数。";
+            PopupTimeout.Focus();
+            PopupTimeout.SelectAll();
+            return;
+        }
         Result = Result with
         {
+            PopupTimeoutSeconds = timeout,
             Key = RunKey.Text,
             ToggleKey = ToggleKey.Text,
             Automatic = Auto.IsChecked == true,
