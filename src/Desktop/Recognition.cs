@@ -200,7 +200,7 @@ internal static class Recognition
 
     private static readonly Lazy<LocalOcr> Model = new(() => new LocalOcr());
 
-    private static Reading ReadLocal(Frame frame, Rectangle row, Action<string> warning, int? pad = null)
+    internal static Reading ReadLocal(Frame frame, Rectangle row, Action<string> warning, int? pad = null)
     {
         try { return Model.Value.Read(frame, row, pad); }
         catch (Exception ex) when (ex is TypeInitializationException or DllNotFoundException or

@@ -31,7 +31,7 @@ public partial class MainWindow : Window
         {
             handle = new WindowInteropHelper(this).Handle;
             HwndSource.FromHwnd(handle).AddHook(KeyMessage);
-            try { entries = Library.Load(); }
+            try { WorkflowPack.Activate(Library.Packs.Read(Log)); entries = Library.Load(); }
             catch (Exception ex)
             {
                 MessageBox.Show(this, $"无法加载配置，原文件已保留。\n{ex.Message}");
@@ -42,8 +42,9 @@ public partial class MainWindow : Window
             timer.Tick += (_, _) => Detect();
             timer.Start();
             Apply();
+            InitStudio();
         };
-        Closed += (_, _) => { generation++; notice?.Close(); timer.Stop(); running?.Cancel(); Unbind(); };
+        Closed += (_, _) => { lifetime.Cancel(); hub.Dispose(); generation++; notice?.Close(); timer.Stop(); running?.Cancel(); Unbind(); };
     }
 
     private void Log(string message)
@@ -172,7 +173,8 @@ public partial class MainWindow : Window
         {
             handled = true;
             if (dialog) return 0;
-            if (binding.Toggle) SetContinuous(binding.Entry, true);
+            if (groupRunning) running?.Cancel();
+            else if (binding.Toggle) SetContinuous(binding.Entry, true);
             else if (running != null) running.Cancel();
             else _ = Start(binding.Entry);
         }
@@ -331,7 +333,7 @@ public partial class MainWindow : Window
     private void ShowRemove(object sender, RoutedEventArgs e)
     {
         var b = (Button)sender;
-        b.Visibility = managing && ((Entry)b.DataContext).Definition.Id != "jimeng.reference" ?
+        b.Visibility = managing && !((Entry)b.DataContext).PackManaged ?
             Visibility.Visible : Visibility.Collapsed;
     }
 

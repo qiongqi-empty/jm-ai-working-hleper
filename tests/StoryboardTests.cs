@@ -9,6 +9,7 @@ static class StoryboardTests
     public static void CheckArchive(string path)
     {
         using var archive = ZipFile.OpenRead(path);
+        var project = StoryProject.Load(path);
         var ignore = Library.BuiltIn().Ignore;
         int docs = 0, blocks = 0, ignored = 0, total = 0, dotted = 0;
         var names = new HashSet<string>(StringComparer.Ordinal);
@@ -40,6 +41,7 @@ static class StoryboardTests
                 throw new InvalidDataException($"Mismatch between headings, notes and markers in document {docs}");
             total += expected.Count;
         }
+        if (project.Shots.Count != blocks || project.Shots.GroupBy(s => s.Key).Any(g => g.Count() > 1) || project.Shots.Any(s => !s.Mentions.Where(n => !ignore.Contains(n)).SequenceEqual(References.Parse(s.Prompt, ignore).Select(r => MarkerResolver.Clean(r.Name))))) throw new Exception($"Project import mismatch: {project.Shots.Count} out of {blocks} blocks, {project.Warnings.Count} warnings");
         if (total == 0) throw new InvalidDataException("No storyboard markers found");
         int conflicts = 0, nearPairs = 0;
         foreach (var name in names)

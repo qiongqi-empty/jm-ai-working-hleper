@@ -27,6 +27,7 @@ function Find-Setting([IntPtr]$Window, [string]$Id) {
 
 $main = [IntPtr]$MainHandle
 $invoke = [System.Windows.Automation.InvokePattern]::Pattern
+foreach ($id in @('ScriptTab','BoardTab','InboxTab','GroupName')) { $null = Find-Setting $main $id }
 $button = Find-Setting $main 'WorkflowSettings'
 $button.GetCurrentPattern($invoke).Invoke()
 for ($i = 0; $i -lt 50; $i++) {

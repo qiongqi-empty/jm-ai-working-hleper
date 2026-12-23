@@ -2,6 +2,10 @@
 
 面向即梦 AI 画布的 Windows 桌面工作流工具。启用「自动引用素材」，粘贴提示词后按 **F9**，或开启 **全自动** 并停下键鼠操作，助手会尝试把可见的 `@名称：` 逐个替换为同名素材引用。跳过 `@上段尾帧：`、无同名项和同名冲突，不点击生成。
 
+可从「剧本导入」拖入分镜包，在「分镜与素材」按集核对缺图、编辑段落。启动「整集视频节点」后，手动双击画布上的首个空位，助手逐段建视频节点、粘贴并引用素材。新建位置可设 X、Y 偏移。详见 [按集操作与续做](docs/user/studio.md)。
+
+安装包自带自动引用、检查待引用素材和整集工作流组。「公告与更新」分别显示软件和官方工作流的可用版本。规则包可单独更新和回退。维护者可查看 [后台接入与独立发布](docs/engineering/delivery.md)。
+
 [下载最新版本](https://github.com/qiongqi-empty/jm-ai-working-hleper/releases/latest) · [识别案例库](docs/cases/README.md) · [历史版本](https://github.com/qiongqi-empty/jm-ai-working-hleper/releases)
 
 请在 Assets 中选择带版本号的 `AIWorkAssistant-vX.Y.Z-Setup-x64.exe`。启动后，可在助手标题栏核对版本。每个标记只点一次，助手会持续检查候选，确认后立即选择。默认每项最多等 3 秒，可在「自动引用素材 → 设置 → 素材弹窗最长等待」中修改。

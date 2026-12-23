@@ -98,6 +98,8 @@ $null = Wait-ForResult 'default popup timeout 3 seconds, saved 7 seconds without
     $reference = Get-Content $settings -Raw | ConvertFrom-Json | Where-Object { $_.definition.id -eq 'jimeng.reference' }
     $reference.popupTimeoutSeconds -eq 7 -and $reference.key -eq 'F9' -and $reference.toggleKey -eq 'Ctrl+F9'
 }
+$bundled = @(Get-Content $settings -Raw | ConvertFrom-Json | Where-Object { $_.packManaged } | ForEach-Object { $_.definition.id })
+if ('jimeng.reference' -notin $bundled -or 'jimeng.check' -notin $bundled) { throw 'Missing bundled workflows.' }
 if (!$app.CloseMainWindow() -or !$app.WaitForExit(20000)) { throw 'App did not close.' }
 $env:AssistantHome = $folder
 dotnet run --project installer/PopupTest -c Release

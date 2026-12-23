@@ -104,7 +104,7 @@ public static class References
     // Only a single internal divider may be missing or misread. Never
     // strip punctuation globally: that would also merge moved dividers,
     // duplicate separators, numeric ranges and clipped names.
-    internal const string Separators = "·•‧∙⋅・.．。,，-‐‑‒–—―−－﹣_＿";
+    internal static string Separators => RecognitionPolicy.Current.Dividers;
     public const int SeparatorMatch = 3;
     public static bool SeparatorVariant(string a, string b)
     {

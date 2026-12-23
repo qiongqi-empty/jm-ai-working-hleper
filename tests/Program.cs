@@ -13,6 +13,7 @@ if (args is ["--han-scan", var directory])
     CharacterStudy.Scan(directory);
     return;
 }
+if (args is ["--hub", var uri]) { await StudioTests.Hub(new Uri(uri)); return; }
 if (args is ["--storyboards", var archive])
 {
     StoryboardTests.CheckArchive(archive);
@@ -100,6 +101,7 @@ Check(!Shortcuts.Valid("Ctrl+Ctrl+K") && !Shortcuts.Valid("Alt+F4") && !Shortcut
     !Shortcuts.Valid("A") && !Shortcuts.Valid("Shift+A"), "reject reserved and accidental typing shortcuts");
 var source = File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "reference.json"));
 var workflow = Workflow.Parse(source);
+await StudioTests.Check(Check);
 await BatchTests.Run(workflow, Check);
 Check(Workflow.Parse(source.Replace("F9", "")).Hotkey == "", "import workflow without key");
 Check(Workflow.Parse(source.Replace("F9", "Alt+Shift+P")).Hotkey == "Alt+Shift+P", "import three-key workflow");

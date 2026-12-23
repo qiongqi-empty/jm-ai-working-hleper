@@ -8,10 +8,7 @@ internal static class CharacterReview
 {
     // Directional errors from the reported case and all six passes of
     // tests/fixtures/study.py. These change the crop strategy, not equality.
-    private static readonly HashSet<string> OftenMisread = [
-        "媳娘", "凖准", "孳擎", "幔慢", "悶問", "旸肠", "晁显", "曰日", "柩枢", "泱决",
-        "溫温", "疸痘", "祙袜", "祼裸", "耱糖", "艶艷", "踉跟", "迂迁", "闱闹"
-    ];
+    private static string[] OftenMisread => RecognitionPolicy.Current.Confusions;
 
     private static bool Layout(string target, string observed, Rectangle ink, double glyph, out int split)
     {
@@ -35,7 +32,7 @@ internal static class CharacterReview
     // runner-up from that exact cell, never a global edit-distance guess.
     internal static bool Plausible(string target, Reading reading, Rectangle ink, double glyph)
     {
-        if (reading.Confidence is not (>= .70 and <= 1) ||
+        if (!(reading.Confidence >= RecognitionPolicy.Current.Minimum && reading.Confidence <= 1) ||
             !Layout(target, reading.Text, ink, glyph, out int split)) return false;
         if (reading.Text == target) return true;
         if (reading.Alternatives.Length != target.Length || !OneDifference(target, reading.Text)) return false;
@@ -79,7 +76,7 @@ internal static class CharacterReview
         int votes = 0;
         // More surrounding whitespace can change a high-confidence
         // substitution. A contradictory spelling always vetoes recovery.
-        ReadOnlySpan<double> margins = known ? [.32, .42, .25] : [.25, .36];
+        ReadOnlySpan<double> margins = known ? RecognitionPolicy.Current.ConfusionMargins : RecognitionPolicy.Current.ReviewMargins;
         foreach (var fraction in margins)
         {
             if (votes == 2) break;

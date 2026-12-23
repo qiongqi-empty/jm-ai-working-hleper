@@ -1,0 +1,140 @@
+{
+  "schema": 1,
+  "version": "1.0.0",
+  "build": 1,
+  "minAppBuild": 3000,
+  "definitions": [
+    {
+      "version": 1,
+      "id": "jimeng.reference",
+      "name": "自动引用素材",
+      "description": "识别画布中的 @名称：，逐项引用同名素材。",
+      "hotkey": "F9",
+      "trigger": "hotkey",
+      "ignore": [
+        "上段尾帧"
+      ],
+      "flows": {
+        "main": [
+          {
+            "op": "scan"
+          },
+          {
+            "op": "each",
+            "body": [
+              {
+                "op": "call",
+                "flow": "reference"
+              }
+            ]
+          }
+        ],
+        "reference": [
+          {
+            "op": "open"
+          },
+          {
+            "op": "if",
+            "when": "menu",
+            "body": [
+              {
+                "op": "choose"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "version": 1,
+      "id": "jimeng.check",
+      "name": "检查待引用素材",
+      "description": "进入即梦画布时只统计待引用的名称，不点击。",
+      "hotkey": "Ctrl+F8",
+      "trigger": "enter",
+      "ignore": [
+        "上段尾帧"
+      ],
+      "flows": {
+        "main": [
+          {
+            "op": "scan"
+          },
+          {
+            "op": "if",
+            "when": "found",
+            "body": [
+              {
+                "op": "call",
+                "flow": "count"
+              }
+            ]
+          }
+        ],
+        "count": [
+          {
+            "op": "report"
+          }
+        ]
+      }
+    }
+  ],
+  "recognition": {
+    "minimum": 0.7,
+    "pollMs": 120,
+    "stableMs": 600,
+    "dividers": "·•‧∙⋅・.．。,，-‐‑‒–—―−－﹣_＿",
+    "confusions": [
+      "媳娘",
+      "凖准",
+      "孳擎",
+      "幔慢",
+      "悶問",
+      "旸肠",
+      "晁显",
+      "曰日",
+      "柩枢",
+      "泱决",
+      "溫温",
+      "疸痘",
+      "祙袜",
+      "祼裸",
+      "耱糖",
+      "艶艷",
+      "踉跟",
+      "迂迁",
+      "闱闹"
+    ],
+    "reviewMargins": [
+      0.25,
+      0.36
+    ],
+    "confusionMargins": [
+      0.32,
+      0.42,
+      0.25
+    ],
+    "confirmAttempts": 4,
+    "confirmDelayMs": 250
+  },
+  "group": {
+    "name": "整集视频节点",
+    "reference": "jimeng.reference",
+    "menuLabels": [
+      "文本",
+      "图片",
+      "视频",
+      "音频"
+    ],
+    "placeholder": [
+      "最多",
+      "参考",
+      "描述",
+      "素材",
+      "例如"
+    ],
+    "panelTimeoutMs": 8000,
+    "scrollTicks": 24,
+    "gapRatio": 0.46
+  }
+}

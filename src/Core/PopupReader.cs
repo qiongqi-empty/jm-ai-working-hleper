@@ -117,7 +117,7 @@ public static class PopupReader
             }
             else
             {
-                if (!clipped && reading.Confidence >= .70 && target.AsSpan().IndexOfAny(References.Separators) >= 0 &&
+                if (!clipped && reading.Confidence >= RecognitionPolicy.Current.Minimum && target.AsSpan().IndexOfAny(References.Separators) >= 0 &&
                     CharacterReview.OneDifference(target, model))
                 {
                     text = frame.ReviewDash(ink, glyph, model);
@@ -127,7 +127,7 @@ public static class PopupReader
                 // as the unique low-confidence path. Keep the literal reading
                 // so a later exact result or another variant can still win.
                 bool separator = !clipped && (visualReading != null || References.SeparatorVariant(target, text));
-                double minimum = separator ? .70 : target.Length <= 3 && text == target ? .90 : .82;
+                double minimum = separator ? RecognitionPolicy.Current.Minimum : target.Length <= 3 && text == target ? .90 : .82;
                 if (reading.Confidence < minimum || string.IsNullOrWhiteSpace(text) ||
                     (References.Rank(target, text) == 0 && !longer && !clipped))
                 {

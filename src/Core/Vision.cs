@@ -18,7 +18,7 @@ public sealed partial class Frame(int width, int height, byte[] gray)
 
     // Connected components on a half-resolution grid. Sampling alternate pixels
     // keeps the scratch buffers small even on a 4K display.
-    private IEnumerable<Rectangle> Components(int low, int high, Rectangle clip, Frame? before = null, int minimumChange = 0, bool separateShades = false)
+    private IEnumerable<Rectangle> Components(int low, int high, Rectangle clip, Frame? before = null, int minimumChange = 0, bool separateShades = false, int minimumArea = 350)
     {
         var roi = Rectangle.Intersect(Area, clip);
         int w = roi.Width / 2, h = roi.Height / 2;
@@ -56,7 +56,7 @@ public sealed partial class Frame(int width, int height, byte[] gray)
                 if (y > 0) Visit(p - w);
                 if (y + 1 < h) Visit(p + w);
             }
-            if (count >= 350 && count > (r - l) * (b - t) * 0.35)
+            if (count >= minimumArea && count > (r - l) * (b - t) * 0.35)
                 yield return Rectangle.FromLTRB(roi.X + 2 * l, roi.Y + 2 * t, roi.X + 2 * r + 2, roi.Y + 2 * b + 2);
         }
     }
@@ -163,7 +163,7 @@ public sealed partial class Frame(int width, int height, byte[] gray)
             changed > count * .12;
     }
 
-    private IEnumerable<Popup> Menus(Point caret, bool requireInk, Frame? before, int threshold = 0, bool cleanup = false, bool separateShades = false)
+    private IEnumerable<Popup> Menus(Point caret, bool requireInk, Frame? before, int threshold = 0, bool cleanup = false, bool separateShades = false, int minimumArea = 350)
     {
         var nearby = new Rectangle(caret.X - 800, caret.Y - 1200, 1600, 2400);
         foreach (var blob in Components(35, separateShades ? 48 : 68, nearby, before, threshold, separateShades))
