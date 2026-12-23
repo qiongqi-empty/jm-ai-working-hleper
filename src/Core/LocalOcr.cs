@@ -5,7 +5,12 @@ using Microsoft.ML.OnnxRuntime.Tensors;
 
 namespace Assistant.Core;
 
-public record Reading(string Text, double Confidence);
+public record Reading(string Text, double Confidence)
+{
+    // At the same CTC step as each emitted character. A space means
+    // that the model had no plausible second Han reading at that position.
+    public string Alternatives { get; init; } = "";
+}
 
 // Single-line Chinese recognition. Both the model and dictionary are local.
 // Share the read-only session, since native graph initialization is expensive.
@@ -60,6 +65,7 @@ public sealed class LocalOcr : IDisposable
         if (dims.Length != 3 || dims[2] != alphabet.Length)
             throw new InvalidDataException("本地识别模型的字符表不匹配。");
         var text = new StringBuilder();
+        var alternatives = new StringBuilder();
         int last = 0, chars = 0;
         double confidence = 0;
         for (int t = 0; t < dims[1]; t++)
@@ -71,10 +77,18 @@ public sealed class LocalOcr : IDisposable
             {
                 text.Append(alphabet[best]); chars++;
                 confidence += row[best];
+                int second = 0;
+                if (row[best] <= .95f)
+                    for (int k = 1; k < row.Length; k++)
+                        if (k != best && row[k] > row[second]) second = k;
+                if (second != 0 && row[second] >= .05f && alphabet[second].Length == 1 &&
+                    alphabet[second][0] is >= '\u3400' and <= '\u9fff' && alphabet[best].Length == 1)
+                    alternatives.Append(alphabet[second]);
+                else alternatives.Append(' ', alphabet[best].Length);
             }
             last = best;
         }
-        return new(text.ToString(), chars == 0 ? 0 : confidence / chars);
+        return new(text.ToString(), chars == 0 ? 0 : confidence / chars) { Alternatives = alternatives.ToString() };
     }
 
     public void Dispose() => session.Dispose();

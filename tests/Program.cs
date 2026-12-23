@@ -3,6 +3,28 @@ using System.Text.Json;
 using Assistant.Core;
 using Assistant;
 
+if (args is ["--han-alphabet", var alphabet])
+{
+    CharacterStudy.Alphabet(alphabet);
+    return;
+}
+if (args is ["--han-scan", var directory])
+{
+    CharacterStudy.Scan(directory);
+    return;
+}
+if (args is ["--storyboards", var archive])
+{
+    StoryboardTests.CheckArchive(archive);
+    return;
+}
+
+if (args is ["--thresholds"])
+{
+    await ThresholdStudy.Run();
+    return;
+}
+
 int passed = 0;
 void Check(bool ok, string name)
 {
@@ -27,6 +49,27 @@ var migrated = JsonSerializer.Deserialize<Entry>(oldEntry, Workflow.Json)!;
 Check(!migrated.Continuous && migrated.ToggleKey == "Ctrl+F9" && migrated.Key == entry.Key, "legacy settings preserve key, continuous off");
 Check(JsonSerializer.Deserialize<Entry>(JsonSerializer.Serialize(entry with { Continuous = true }, Workflow.Json),
     Workflow.Json)!.Continuous, "continuous persists");
+Check(entry.PopupTimeoutSeconds == 3 && migrated.PopupTimeoutSeconds == 3,
+    "new and pre-timeout settings use three seconds");
+var oldSettings = JsonSerializer.Serialize(new { entry.Definition, entry.Key, entry.Enabled, entry.Automatic,
+    Continuous = true, ToggleKey = "Ctrl+Shift+F7" }, Workflow.Json);
+var upgraded = JsonSerializer.Deserialize<Entry>(oldSettings, Workflow.Json)!;
+Check(upgraded.PopupTimeoutSeconds == 3 && upgraded.Continuous && upgraded.ToggleKey == "Ctrl+Shift+F7",
+    "upgrade keeps continuous mode and shortcuts");
+Check(new Entry(entry.Definition with { Id = "import.example" }, "", false, false).PopupTimeoutSeconds == 4,
+    "existing imported workflows keep their timeout");
+foreach (int seconds in new[] { 1, 2, 3, 4, 7, 60 })
+{
+    var configured = upgraded with { PopupTimeoutSeconds = seconds };
+    var loaded = JsonSerializer.Deserialize<Entry>(JsonSerializer.Serialize(configured, Workflow.Json), Workflow.Json)!;
+    Check(Entry.TryPopupTimeout($" {seconds} ", out var parsed) && parsed == seconds &&
+        loaded.PopupTimeoutSeconds == seconds && loaded.Continuous && loaded.ToggleKey == upgraded.ToggleKey,
+        $"save and load {seconds}s popup timeout");
+}
+Check(new[] { "", " ", "0", "-1", "61", "2.5", "1e1", "3秒", "2147483648" }
+    .All(s => !Entry.TryPopupTimeout(s, out _)), "reject invalid popup timeout inputs");
+Check((entry with { PopupTimeoutSeconds = -1 }).PopupTimeoutSeconds == 3 &&
+    (entry with { PopupTimeoutSeconds = 61 }).PopupTimeoutSeconds == 3, "out-of-range saved timeout falls back safely");
 var gate = new ContinuousGate();
 var observation = new Observation(10, "canvas", ["甲", "乙"], 0);
 Check(!gate.Observe(observation) && gate.Observe(observation) && !gate.Observe(observation), "two stable scans trigger once");
@@ -101,7 +144,7 @@ catch (OperationCanceledException) { Check(stale.Opened.Count == 0, "revalidate 
 // Drive the same polling loop as the desktop adapter without sleeping in tests.
 Candidate match = new("林知夏", new Point(207, 130));
 Candidate similar = new("林知夏卧室", new Point(207, 78));
-async Task<(MenuResult Menu, long Elapsed, int Reads)> Poll(Func<long, Candidate[]?> response)
+async Task<(MenuResult Menu, long Elapsed, int Reads)> Poll(Func<long, Candidate[]?> response, int seconds = PopupSearch.DefaultTimeoutSeconds)
 {
     long now = 0;
     int count = 0;
@@ -109,7 +152,7 @@ async Task<(MenuResult Menu, long Elapsed, int Reads)> Poll(Func<long, Candidate
     {
         count++;
         return Task.FromResult(response(now));
-    }, default, () => now, (ms, _) => { now += ms; return Task.CompletedTask; });
+    }, default, () => now, (ms, _) => { now += ms; return Task.CompletedTask; }, seconds);
     return (menu, now, count);
 }
 
@@ -123,23 +166,41 @@ var delayed = await Poll(ms => ms switch
 Check(delayed.Reads > 10 && delayed.Elapsed is >= 2100 and < 2600 &&
     delayed.Menu.Candidates.SequenceEqual([similar, match]), "poll until exact match arrives after 2 seconds");
 var fast = await Poll(_ => [match]);
-Check(fast.Reads == 2 && fast.Elapsed < 500, "fast result does not wait four seconds");
-var late = await Poll(ms => ms < 3950 ? [] : [match]);
-Check(late.Elapsed == 4000 && late.Menu.Candidates.Single() == match, "one final check at four seconds");
+Check(fast.Reads == 2 && fast.Elapsed < 500, "fast result does not wait three seconds");
+var late = await Poll(ms => ms < 2950 ? [] : [match]);
+Check(late.Elapsed == 3000 && late.Menu.Candidates.Single() == match, "one final check at three seconds");
 var absent = await Poll(_ => null);
-Check(absent.Elapsed == 4000 && absent.Menu.Candidates.Length == 0 && absent.Menu.Reason!.Contains("未检测"),
-    "missing menu waits four seconds");
+Check(absent.Elapsed == 3000 && absent.Menu.Candidates.Length == 0 && absent.Menu.Reason!.Contains("未检测"),
+    "missing menu waits three seconds");
 var loading = await Poll(_ => []);
-Check(loading.Elapsed == 4000 && loading.Menu.Candidates.Length == 0 && loading.Menu.Reason!.Contains("未加载"),
-    "empty menu is retried for four seconds");
+Check(loading.Elapsed == 3000 && loading.Menu.Candidates.Length == 0 && loading.Menu.Reason!.Contains("未加载"),
+    "empty menu is retried for three seconds");
 var partial = await Poll(_ => [similar]);
-Check(partial.Elapsed == 4000 && partial.Menu.Candidates.Length == 0 && partial.Menu.Reason!.Contains("同名"),
+Check(partial.Elapsed == 3000 && partial.Menu.Candidates.Length == 0 && partial.Menu.Reason!.Contains("同名"),
     "no early prefix match");
 var uncertainExport = await Poll(_ => [new Candidate(match.Name + "_智能…", match.Center), new Candidate("", similar.Center)]);
 Check(uncertainExport.Menu.Candidates.Length == 0, "unreadable long row could duplicate an export");
 var duplicate = await Poll(ms => ms < 120 ? [match] : [match, match with { Center = new(207, 182) }]);
-Check(duplicate.Elapsed == 4000 && duplicate.Menu.Candidates.Length == 0 && duplicate.Menu.Reason!.Contains("多个"),
+Check(duplicate.Elapsed == 3000 && duplicate.Menu.Candidates.Length == 0 && duplicate.Menu.Reason!.Contains("多个"),
     "reject transient match followed by duplicate");
+foreach (var seconds in new[] { 1, 2, 4, 5, 60 })
+{
+    var atDeadline = await Poll(ms => ms < seconds * 1000 ? [] : [match], seconds);
+    var afterDeadline = await Poll(ms => ms <= seconds * 1000 ? null : [match], seconds);
+    Check(atDeadline.Elapsed == seconds * 1000 && atDeadline.Menu.Candidates.Single() == match &&
+        afterDeadline.Elapsed == seconds * 1000 && afterDeadline.Menu.Candidates.Length == 0,
+        $"final sample exactly at {seconds}s, no extra poll");
+}
+var slowLoad = await Poll(ms => ms < 4200 ? [] : [match], 6);
+Check(slowLoad.Elapsed is >= 4200 and < 4500 && slowLoad.Menu.Candidates.Single() == match,
+    "slow menu gets extra time without always waiting until the limit");
+var export = match with { Name = "林知夏_智能超清4K" };
+var quickExport = await Poll(_ => [export], 1);
+var confirmedExport = await Poll(_ => [export], 2);
+Check(quickExport.Menu.Candidates.Length == 0 && quickExport.Menu.Reason!.Contains("至少 2 秒") && confirmedExport.Menu.Candidates.Single() == export &&
+    confirmedExport.Elapsed == 2000, "short timeout preserves minimum fallback wait");
+Check((await Poll(_ => [match with { VisualReading = "未读清" }], 1)).Menu.Candidates.Length == 0,
+    "short timeout cannot bypass corroborated row stability");
 using var stop = new CancellationTokenSource();
 try
 {
@@ -161,9 +222,27 @@ var skipThenMatch = new FakeCanvas("林知夏", "超时");
 var timeouts = new List<string>();
 var batch = await new Runner(workflow, skipThenMatch, timeouts.Add, default).Run();
 Check(skipThenMatch.Opened.SequenceEqual([1, 0]) && skipThenMatch.Picked.SequenceEqual(["林知夏"]) &&
-      timeouts.Any(t => t.Contains("等待 4 秒")) && batch.Contains("已引用 1 项，跳过 1 项"),
+      timeouts.Any(t => t.Contains("等待 3 秒")) && batch.Contains("已引用 1 项，跳过 1 项"),
       "timeout skips just one marker and continues without clicking it again");
 
+var dotBatch = new FakeCanvas("陆沉舟·冬装");
+var dotLogs = new List<string>();
+var dotSummary = await new Runner(workflow, dotBatch, dotLogs.Add, default).Run();
+Check(dotBatch.Picked.SequenceEqual(["陆沉舟冬装"]) && dotSummary.Contains("已引用 1 项") &&
+    dotLogs.Any(t => t.Contains("间隔号")), "report dot inference and verify original dotted marker is gone");
+var dotConflict = new FakeCanvas("陆沉舟冬装", "陆沉舟·冬装");
+await new Runner(workflow, dotConflict, _ => { }, default).Run();
+Check(dotConflict.Dismissed == 1 && dotConflict.Picked.Count == 1, "distinct dot aliases in a batch cannot share a single asset");
+var similarBatch = new FakeCanvas("林小桃", "林小姚");
+await new Runner(workflow, similarBatch, _ => { }, default).Run();
+Check(similarBatch.Dismissed == 1 && similarBatch.Picked.SequenceEqual(["林小桃"]),
+    "a corrected row may not consume a different name from the same batch");
+var customBatch = new FakeCanvas("林知夏", "超时");
+var customLogs = new List<string>();
+var customSummary = await new Runner(workflow, customBatch, customLogs.Add, default, popupTimeoutSeconds: 7).Run();
+Check(customBatch.Timeouts.SequenceEqual([7, 7]) && customLogs.Count(t => t.Contains("最多 7 秒")) == 2 &&
+    customLogs.Any(t => t.Contains("等待 7 秒")) && customBatch.Dismissed == 1 && customSummary.Contains("已引用 1 项"),
+    "per-item timeout is shared by polling, logs and recovery");
 const string lawn = "庄园海选草坪";
 Check(MarkerResolver.FromLine("\u200B@庄园海选草坪\u200B：参考空间布局") == lawn,
     "line-level accessibility text with zero-width marks");
@@ -235,6 +314,11 @@ using (var compressed = File.OpenRead(Path.Combine(AppContext.BaseDirectory, "fi
 using (var stream = new System.IO.Compression.GZipStream(compressed, System.IO.Compression.CompressionMode.Decompress))
 using (var reader = new LocalOcr())
 {
+    await StoryboardTests.Run(reader, Check);
+    await ReviewTests.Run(reader, Check);
+    await NearestTests.Run(Check);
+    await RemainingTests.Run(reader, Check);
+    await HoverTests.Run(reader, Check);
     await LongNames.Run(reader, Check);
     await PersonNames.Run(reader, Check);
     await GlyphTests.Run(reader, Check);
@@ -455,17 +539,22 @@ sealed class FakeCanvas(params string[] names) : ICanvas
     private readonly List<string> pending = names.ToList();
     public Task<Target[]> Scan(string[] ignore) =>
         obscured ? Task.FromResult(Array.Empty<Target>()) : Task.FromResult(pending.Select((name, i) => new Target(name, new(i, generation))).ToArray());
-    public Task<MenuResult> Open(Target item)
+    public List<int> Timeouts = [];
+    public Task<MenuResult> Open(Target item, int timeoutSeconds)
     {
+        Timeouts.Add(timeoutSeconds);
         if (item.Caret.Y != generation) throw new Exception("stale point");
         Opened.Add(item.Caret.X);
         if (item.Name == "超时") obscured = true;
         if (item.Name == "超时") return Task.FromResult(new MenuResult([], "未检测到素材弹窗"));
+        if (item.Name == "林小姚")
+            return Task.FromResult(new MenuResult([new Candidate(item.Name, new(0, 0), VisualReading: "林小桃")]));
         string[] options = item.Name switch
         {
             "白沙湾村口晒谷场与村部办公室" or "白沙湾村口晒谷场与村部食堂" => ["白沙湾村口晒谷场与村部…"],
             "重名" => ["重名", "重名"],
             "缺失" => ["缺失-后缀"],
+            "陆沉舟·冬装" => ["陆沉舟冬装"],
             _ => [item.Name + "-后缀", item.Name]
         };
         return Task.FromResult(new MenuResult(options.Select((name, i) => new Candidate(name, new(i, 0))).ToArray()));

@@ -25,7 +25,7 @@ static class LongNames
         var late = await PopupSearch.Wait(Extended, () => Task.FromResult<Candidate[]?>(now < 450
             ? [inferred] : [inferred, inferred with { Center = new(611, 587) }]), default,
             () => now, (ms, _) => { now += ms; return Task.CompletedTask; });
-        check(late.Candidates.Length == 0 && now == 4000, "late second clipped result prevents a premature click");
+        check(late.Candidates.Length == 0 && now == 3000, "late second clipped result prevents a premature click");
 
         var before = new Frame(1500, 900, new byte[1500 * 900]);
         for (int y = 302; y < 767; y++) Array.Fill(before.Gray, (byte)30, y * before.Width + 570, 852);

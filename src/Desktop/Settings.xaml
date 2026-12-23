@@ -1,7 +1,7 @@
 <Window x:Class="Assistant.Settings" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
  Title="工作流设置" Width="460" SizeToContent="Height" ResizeMode="NoResize" WindowStartupLocation="CenterOwner">
  <Window.Resources>
-  <Style TargetType="TextBox">
+  <Style x:Key="ShortcutBox" TargetType="TextBox">
    <Setter Property="IsReadOnly" Value="True"/>
    <Setter Property="IsReadOnlyCaretVisible" Value="False"/>
    <Setter Property="Padding" Value="12,8"/>
@@ -19,18 +19,30 @@
   <RadioButton Name="Auto" Margin="0,0,0,8" Content="每次进入即梦画布时自动运行一次"/>
   <TextBlock Text="自动模式可能移动鼠标并点击。只为可信工作流开启。" TextWrapping="Wrap" Foreground="{StaticResource Muted}" FontSize="13"/>
   <DockPanel Margin="0,22,0,0" IsEnabled="{Binding IsChecked, ElementName=Manual}">
-   <TextBox Name="RunKey" DockPanel.Dock="Right" AutomationProperties.Name="运行或停止本批快捷键"/>
+   <TextBox Style="{StaticResource ShortcutBox}" Name="RunKey" DockPanel.Dock="Right" AutomationProperties.Name="运行或停止本批快捷键"/>
    <TextBlock Text="运行或停止本批" VerticalAlignment="Center"/>
   </DockPanel>
   <DockPanel Name="TogglePanel" Margin="0,12,0,0">
-   <TextBox Name="ToggleKey" DockPanel.Dock="Right" AutomationProperties.Name="开关全自动快捷键"/>
+   <TextBox Style="{StaticResource ShortcutBox}" Name="ToggleKey" DockPanel.Dock="Right" AutomationProperties.Name="开关全自动快捷键"/>
    <TextBlock Text="开关全自动" VerticalAlignment="Center"/>
   </DockPanel>
-  <TextBlock Text="点击框后按下组合键，例如 Ctrl+F9 或 Ctrl+Shift+R。按回车、退格或 Delete 清空。留空即不绑定。" TextWrapping="Wrap" Foreground="{StaticResource Muted}" Margin="0,14,0,0" FontSize="13"/>
+  <TextBlock Text="点击快捷键框后按下组合键，例如 Ctrl+F9 或 Ctrl+Shift+R。按回车、退格或 Delete 清空。留空即不绑定。" TextWrapping="Wrap" Foreground="{StaticResource Muted}" Margin="0,14,0,0" FontSize="13"/>
+  <StackPanel Name="PopupPanel" Margin="0,16,0,0">
+   <DockPanel>
+    <StackPanel Orientation="Horizontal" DockPanel.Dock="Right">
+     <TextBox Name="PopupTimeout" AutomationProperties.Name="素材弹窗最长等待秒数" Padding="10,7" Width="78"
+              BorderBrush="#BFC8DF" Background="White" TextAlignment="Center" VerticalContentAlignment="Center"/>
+     <TextBlock Text="秒" VerticalAlignment="Center" Margin="8,0,0,0"/>
+    </StackPanel>
+    <TextBlock Text="素材弹窗最长等待" VerticalAlignment="Center" FontWeight="SemiBold"/>
+   </DockPanel>
+   <TextBlock Text="每个名称单独计时，确认匹配就提前选择。可填 1 至 60 的整数，默认 3 秒。设为 1 秒时仅选直接确认的同名项。"
+              TextWrapping="Wrap" Foreground="{StaticResource Muted}" Margin="0,8,0,0" FontSize="13"/>
+  </StackPanel>
   <TextBlock Name="Feedback" TextWrapping="Wrap" Foreground="#A03A21" Margin="0,8,0,14" FontSize="13"/>
   <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
    <Button Content="取消" IsCancel="True" Margin="0,0,12,0"/>
-   <Button Content="保存设置" IsDefault="True" Click="Save" Style="{StaticResource Primary}"/>
+   <Button AutomationProperties.AutomationId="SaveSettings" Content="保存设置" IsDefault="True" Click="Save" Style="{StaticResource Primary}"/>
   </StackPanel>
  </StackPanel>
 </Window>

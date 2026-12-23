@@ -115,7 +115,11 @@ internal static class Recognition
         try { ranges = Ranges(frame, box, origin) ?? []; }
         catch (Exception ex) when (ex is ElementNotAvailableException or InvalidOperationException or COMException or NotSupportedException or ArgumentException) { }
 
-        var markers = frame.LeadingMarkers(box).ToArray();
+        var markers = frame.LeadingMarkers(box, region =>
+        {
+            token.ThrowIfCancellationRequested();
+            return ReadLocal(frame, region, warning);
+        }).ToArray();
         OcrEngine? engine = null;
         var browserPoints = new HashSet<Point>();
         async Task<string?> ReadMarker(Marker marker)
@@ -131,6 +135,7 @@ internal static class Recognition
             }
             catch (Exception ex) when (ex is ElementNotAvailableException or InvalidOperationException or COMException or NotSupportedException or ArgumentException) { }
 
+            if (marker.ConfirmedName != null) return marker.ConfirmedName;
             var builtIn = MarkerResolver.Local(marker, box,
                 pad => ReadLocal(frame, marker.Label, warning, pad));
             if (builtIn != null) return builtIn;
@@ -256,6 +261,7 @@ internal static class Recognition
             return null;
         }
 
-        return PopupReader.Read(frame, popup, target, row => ReadLocal(frame, row, warning), Alternative, token, BrowserName, prompt);
+        return PopupReader.Read(frame, popup, target, row => ReadLocal(frame, row, warning), Alternative, token, BrowserName, prompt,
+            (row, padding) => ReadLocal(frame, row, warning, padding));
     }
 }

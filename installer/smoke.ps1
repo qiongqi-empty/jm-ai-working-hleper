@@ -91,6 +91,13 @@ $app = Wait-ForResult 'launch from the custom folder' {
         Where-Object { $_.Path -eq $exe -and $_.MainWindowTitle -like "*AI工作助手*v$version*" } |
         Select-Object -First 1
 }
+powershell.exe -NoProfile -NonInteractive -File ./installer/check-settings.ps1 -MainHandle ($app.MainWindowHandle.ToInt64())
+if ($LASTEXITCODE -ne 0) { throw 'Workflow settings check failed.' }
+$settings = Join-Path $env:LOCALAPPDATA 'AIWorkAssistant\Data\workflows.json'
+$null = Wait-ForResult 'default popup timeout 3 seconds, saved 7 seconds without changing hotkeys' {
+    $reference = Get-Content $settings -Raw | ConvertFrom-Json | Where-Object { $_.definition.id -eq 'jimeng.reference' }
+    $reference.popupTimeoutSeconds -eq 7 -and $reference.key -eq 'F9' -and $reference.toggleKey -eq 'Ctrl+F9'
+}
 if (!$app.CloseMainWindow() -or !$app.WaitForExit(20000)) { throw 'App did not close.' }
 $env:AssistantHome = $folder
 dotnet run --project installer/PopupTest -c Release

@@ -35,7 +35,7 @@
       <Border Background="White" BorderBrush="#E4E8F3" BorderThickness="1" CornerRadius="14" Margin="0,0,0,10" Padding="18">
        <DockPanel>
         <CheckBox IsChecked="{Binding Enabled, Mode=OneWay}" Style="{StaticResource Switch}" DockPanel.Dock="Right" Click="Toggle" VerticalAlignment="Center" Margin="15,0,0,0" ToolTip="启用或停用此工作流" AutomationProperties.Name="{Binding Definition.Name}"/>
-        <Button DockPanel.Dock="Right" Click="Configure" VerticalAlignment="Center" Padding="10,8" Background="Transparent" Content="设置" Foreground="{StaticResource Accent}"/>
+        <Button DockPanel.Dock="Right" Click="Configure" AutomationProperties.AutomationId="WorkflowSettings" VerticalAlignment="Center" Padding="10,8" Background="Transparent" Content="设置" Foreground="{StaticResource Accent}"/>
         <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center" Loaded="ShowContinuous" Margin="6,0,8,0" ToolTip="前台即梦画布内容稳定后自动引用，可按快捷键停止">
          <StackPanel VerticalAlignment="Center" Margin="0,0,8,0">
           <TextBlock Text="全自动" HorizontalAlignment="Center" FontSize="13" FontWeight="SemiBold"/>

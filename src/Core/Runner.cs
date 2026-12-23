@@ -6,18 +6,22 @@ public record Target(string Name, Point Caret, int? AtX = null)
 {
     public bool BrowserText { get; init; } = AtX.HasValue;
 }
-public record Candidate(string Name, Point Center, bool Uncertain = false, string? VisualReading = null);
+public record Candidate(string Name, Point Center, bool Uncertain = false, string? VisualReading = null)
+{
+    public bool Nearest { get; init; }
+}
 
 public interface ICanvas
 {
     IReadOnlyList<int> Unreadable => [];
     Task<Target[]> Scan(string[] ignore);
-    Task<MenuResult> Open(Target item);
+    Task<MenuResult> Open(Target item, int timeoutSeconds);
     Task<bool> Choose(Candidate candidate);
     Task Dismiss();
 }
 
-public sealed class Runner(Workflow workflow, ICanvas canvas, Action<string> progress, CancellationToken token, Observation? expected = null)
+public sealed class Runner(Workflow workflow, ICanvas canvas, Action<string> progress, CancellationToken token, Observation? expected = null,
+    int popupTimeoutSeconds = PopupSearch.DefaultTimeoutSeconds)
 {
     public bool AllReplaced => targets.Length > 0 && targets.Length == successes && scanIssue == null;
     private int budget = 1500;
@@ -114,13 +118,13 @@ public sealed class Runner(Workflow workflow, ICanvas canvas, Action<string> pro
                     current = fresh[occurrence];
                     freshCount = fresh.Length;
                     unreadableBefore = canvas.Unreadable.Count;
-                    progress($"正在匹配「{current.Name}」，等待候选加载（最多 {PopupSearch.TimeoutMs / 1000} 秒）。");
+                    progress($"正在匹配「{current.Name}」，等待候选加载（最多 {popupTimeoutSeconds} 秒）。");
                     token.ThrowIfCancellationRequested();
-                    var result = await canvas.Open(current);
+                    var result = await canvas.Open(current, popupTimeoutSeconds);
                     menu = result.Candidates;
                     if (menu.Length == 0)
                     {
-                        Skip($"等待 {PopupSearch.TimeoutMs / 1000} 秒，{result.Reason}");
+                        Skip($"等待 {popupTimeoutSeconds} 秒，{result.Reason}");
                         // A failed row detector does not mean the overlay is gone.
                         await canvas.Dismiss();
                     }
@@ -137,16 +141,32 @@ public sealed class Runner(Workflow workflow, ICanvas canvas, Action<string> pro
                     else
                     {
                         int rank = References.Rank(current.Name, menu[index].Name);
-                        if (rank == 1 && targets.Any(t => t.Name != current.Name &&
+                        if (rank is 1 or References.DotMatch && targets.Any(t => t.Name != current.Name &&
                             References.Rank(t.Name, menu[index].Name) > 0))
                         {
-                            Skip("省略名称与本批多个素材相符，无法确认完整名称");
+                            Skip(rank == References.DotMatch ? "忽略间隔号后与本批其他名称冲突" :
+                                "省略名称与本批多个素材相符，无法确认完整名称");
                             await canvas.Dismiss();
                             menu = [];
                             break;
                         }
                         if (menu[index].VisualReading is { } original)
-                            progress($"第 {index + 1} 行读作「{original}」，与提示词「{current.Name}」逐字图像一致，已复核。");
+                        {
+                            if (targets.Any(t => t.Name != current.Name && References.Rank(t.Name, original) >= References.DotMatch))
+                            {
+                                Skip("候选初读与本批其他名称相符，无法排除近名素材");
+                                await canvas.Dismiss();
+                                menu = [];
+                                break;
+                            }
+                            if (menu[index].Nearest)
+                                progress(original == current.Name
+                                    ? $"第 {index + 1} 行为唯一低置信度同名项「{original}」，请复核引用。"
+                                    : $"第 {index + 1} 行「{original}」为唯一近名项，备选字吻合「{current.Name}」，请复核引用。");
+                            else progress($"第 {index + 1} 行读作「{original}」，经本机复核匹配「{current.Name}」。");
+                        }
+                        if (rank == References.DotMatch)
+                            progress($"第 {index + 1} 行「{menu[index].Name}」与「{current.Name}」仅相差一个间隔号，已确认唯一匹配。");
                         if (rank == 1) progress($"仅有一个可见前缀匹配「{menu[index].Name}」，隐藏部分无法核实，请复核引用。");
                         if (!await canvas.Choose(menu[index]))
                         {

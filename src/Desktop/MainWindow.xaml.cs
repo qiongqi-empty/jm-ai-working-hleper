@@ -205,7 +205,7 @@ public partial class MainWindow : Window
                 var canvas = started = new JimengCanvas(source.Token, Report, expected != null);
                 if (expected != null && (expected.Window != original || expected.Url != canvas.Url))
                     throw new OperationCanceledException();
-                var runner = new Runner(entry.Definition, canvas, Report, source.Token, expected);
+                var runner = new Runner(entry.Definition, canvas, Report, source.Token, expected, entry.PopupTimeoutSeconds);
                 return (await runner.Run(), runner.AllReplaced);
             });
             if (entry.Continuous && complete) gate = new();

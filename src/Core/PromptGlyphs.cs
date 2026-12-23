@@ -18,7 +18,7 @@ public sealed class PromptGlyphs
     public static PromptGlyphs? Capture(Frame frame, Rectangle editor, Target item)
     {
         int length = item.Name.Length;
-        if (length is < 3 or > 12 || !Han(item.Name) || !editor.Contains(item.Caret)) return null;
+        if (length is < 2 or > 12 || !Han(item.Name) || !editor.Contains(item.Caret)) return null;
         double font = editor.Width / 47.5;
         var marker = frame.LeadingMarkers(editor).FirstOrDefault(m => m.Near(item));
         var area = marker?.Label;
@@ -35,7 +35,13 @@ public sealed class PromptGlyphs
         var crop = area.Value;
         int left = item.Caret.X + 1 - (int)Math.Round(font * length);
         if (marker != null && left > crop.Left && left - crop.Left <= font * .30)
+        {
+            // The colon can lie a pixel or two inside its cell. Do not cut
+            // into the first character when the estimated edge touches ink.
+            if (!frame.HasInk(new(crop.Left, crop.Top, 1, crop.Height), 1))
+                while (left > crop.Left && frame.HasInk(new(left - 1, crop.Top, 1, crop.Height), 1)) left--;
             crop = Rectangle.FromLTRB(left, crop.Top, crop.Right, crop.Bottom);
+        }
         var ink = frame.InkBounds(crop);
         // The editor's background is about 8 levels darker than the menu.
         // A blurred outer stroke may fall just under the normal threshold.
@@ -49,7 +55,7 @@ public sealed class PromptGlyphs
     // Per-cell zero-mean correlation removes the normal/hover background.
     // Search one pixel around each origin for antialiasing/rounding. Never
     // stretch a shorter name or drop a trailing glyph to get a better score.
-    private double Score(Frame after, Rectangle cell, int x, int y)
+    private static double Score(Frame before, Frame after, Rectangle cell, int x, int y)
     {
         if (!after.Area.Contains(new Rectangle(x, y, cell.Width, cell.Height))) return 0;
         double a = 0, b = 0, aa = 0, bb = 0, ab = 0;
@@ -65,6 +71,40 @@ public sealed class PromptGlyphs
         if (Math.Min(va, vb) < n * 16 * 16) return 0;
         return (ab - a * b / n) / Math.Sqrt(va * vb);
     }
+
+    // A costume can supply a second rendering of the base name even when
+    // the editor is obscured. Compare every cell at one common offset.
+    internal static bool SamePrefix(Frame frame, Rectangle original, Rectangle variant, int length)
+    {
+        if (Math.Abs(original.Left - variant.Left) > 2 || Math.Abs(original.Height - variant.Height) > 3)
+            return false;
+        // A hover tint can shift the first above-threshold pixel by one
+        // column even though both labels start in the same physical column.
+        for (int dx = -1; dx <= 1; dx++)
+            for (int dy = -2; dy <= 2; dy++)
+            {
+                bool matches = true;
+                for (int i = 0; i < length; i++)
+                {
+                    int left = original.Width * i / length;
+                    var cell = new Rectangle(original.Left + left, original.Top,
+                        original.Width * (i + 1) / length - left, original.Height);
+                    if (Score(frame, frame, cell, variant.Left + left + dx, variant.Top + dy) < .99)
+                    {
+                        matches = false;
+                        break;
+                    }
+                }
+                if (matches) return true;
+            }
+        return false;
+    }
+
+    internal bool Identical(Frame frame, Rectangle ink, string target) =>
+        Compare(frame, ink, target, true) == true;
+
+    internal bool Contradicts(Frame frame, Rectangle ink, string target) =>
+        Compare(frame, ink, target, false) == false;
 
     // true = all cells agree, false = one visibly different character in
     // otherwise identical typography, null = insufficient evidence.
@@ -82,7 +122,7 @@ public sealed class PromptGlyphs
             double best = 0;
             for (int y = -1; y <= 1; y++)
                 for (int x = -1; x <= 1; x++)
-                    best = Math.Max(best, Score(frame, cell, ink.Left + ink.Width * i / n + x, ink.Top + y));
+                    best = Math.Max(best, Score(before, frame, cell, ink.Left + ink.Width * i / n + x, ink.Top + y));
             sum += best;
             worst = Math.Min(worst, best);
         }
@@ -106,21 +146,31 @@ public sealed class PromptGlyphs
         item.BrowserText && item.Name.Length >= 6 && Han(model) &&
         model.Length >= item.Name.Length - 1 && model.Length <= item.Name.Length;
 
+    internal static bool OneSubstitution(string name, string text) =>
+        Han(text) && CharacterReview.OneDifference(name, text);
+
     private bool CanReconcile(string text, bool browserTitle)
     {
-        if ((browserTitle && item.BrowserText) || !Han(text)) return false;
+        if (browserTitle && item.BrowserText) return false;
         string name = item.Name;
-        if (text.Length == name.Length) return name.Zip(text).Count(pair => pair.First != pair.Second) == 1;
+        if (text.Length == name.Length) return OneSubstitution(name, text);
         // The row OCR can drop one glyph. The measured width and the
         // image of every character must still match the original.
-        return !browserTitle && name.Length >= 4 && text.Length == name.Length - 1 &&
-            Enumerable.Range(0, name.Length).Any(i => name.Remove(i, 1) == text);
+        return !browserTitle && name.Length >= 4 && Han(text) && MissingIndex(name, text) >= 0;
+    }
+
+    internal static int MissingIndex(string name, string text)
+    {
+        if (text.Length != name.Length - 1 || !Han(name)) return -1;
+        int i = 0;
+        while (i < text.Length && name[i] == text[i]) i++;
+        return name.AsSpan(i + 1).SequenceEqual(text.AsSpan(i)) ? i : -1;
     }
 
     internal (string Name, string? VisualReading) Verify(Frame frame, Rectangle ink, string target,
         string text, string model, bool browserTitle, bool lowConfidence)
     {
-        if (browserTitle && item.BrowserText) return (text, null);
+        if (target.Length == 2 || (browserTitle && item.BrowserText)) return (text, null);
         string original = text.Length == 0 ? model : text;
         // The alternative Windows reader can make additional mistakes.
         // Keep the closer transcription only for a full, unqualified row.

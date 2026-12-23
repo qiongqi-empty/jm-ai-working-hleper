@@ -71,6 +71,6 @@ static class PersonNames
         check(noOriginal.Elapsed is >= 2000 and < 2600 && PopupSearch.Choice(Actor, noOriginal.Rows, out _) == 2,
             "wait for the original before choosing a stable export");
         var conflict = await Poll(t => t < 1500 ? actor[..3] : [.. actor[..3], actor[2]]);
-        check(conflict.Rows.Length == 0 && conflict.Elapsed == 4000, "late duplicate export vetoes click");
+        check(conflict.Rows.Length == 0 && conflict.Elapsed == 3000, "late duplicate export vetoes click");
     }
 }

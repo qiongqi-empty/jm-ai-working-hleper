@@ -33,7 +33,7 @@ static class GlyphTests
             return tile;
         }
         using var strokes = Open("strokes");
-        int verified = 0;
+        int verified = 0, blankVerified = 0;
         foreach (int size in new[] { 11, 14, 16, 18 })
             foreach (string weight in new[] { "Regular", "Bold" })
                 foreach (string pair in new[] { "未末", "土士", "日目", "千干", "己已", "白百", "渔鱼", "媳娘", "娃姓", "天夫" })
@@ -43,17 +43,20 @@ static class GlyphTests
                     var different = Tile(strokes);
                     var proof = Prompt(before, size, wanted);
                     var popup = new Popup(new(0, 0, (int)Math.Round(240 * size / 14.0), 88), [before.Area]);
-                    async Task<bool> Select(Frame tile, bool collapse = false)
+                    async Task<bool> Select(Frame tile, bool collapse = false, bool blank = false)
                     {
-                        var rows = await PopupReader.Read(tile, popup, wanted, _ => new Reading(collapse ? wanted : wrong, .98),
+                        var rows = await PopupReader.Read(tile, popup, wanted, _ => blank ? new Reading("", 0) : new Reading(collapse ? wanted : wrong, .98),
                             (_, _) => Task.FromResult<string?>(null), default, prompt: proof);
                         return PopupSearch.Choice(wanted, rows, out _) == 0;
                     }
                     if (await Select(different)) throw new Exception($"False short name {pair} {size} {weight}");
                     if (await Select(different, true)) throw new Exception($"False exact {pair} {size} {weight}");
+                    if (await Select(different, blank: true)) throw new Exception($"False unreadable {pair} {size} {weight}");
+                    if (await Select(before, blank: true)) blankVerified++;
                     if (await Select(before)) verified++;
                     else Console.WriteLine($"Skipped {pair} {size} {weight}");
                 }
+        check(blankVerified == 80, $"single unreadable short names recover {blankVerified}/80 and reject different strokes");
         check(verified == 80, "80 short names recover with identical glyphs and reject real stroke differences");
         PromptGlyphs? example = null;
         Frame? source = null;
