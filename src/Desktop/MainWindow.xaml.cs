@@ -200,6 +200,7 @@ public partial class MainWindow : Window
         var initialGate = gate;
         try
         {
+            var bindings = entry.IsReference ? new AssetBindings(project) : null;
             var message = await Task.Run(async () =>
             {
                 for (int i = 0; i < 20 && new[] { 16, 17, 18, 91, 92 }.Any(k => Native.GetAsyncKeyState(k) < 0); i++)
@@ -209,7 +210,7 @@ public partial class MainWindow : Window
                 var canvas = started = new JimengCanvas(source.Token, Report, expected != null);
                 if (expected != null && (expected.Window != original || expected.Url != canvas.Url))
                     throw new OperationCanceledException();
-                runner = new Runner(entry.Definition, canvas, Report, source.Token, expected, entry.PopupTimeoutSeconds);
+                runner = new Runner(entry.Definition, canvas, Report, source.Token, expected, entry.PopupTimeoutSeconds, bindings: bindings);
                 return await runner.Run();
             });
             Log(message);

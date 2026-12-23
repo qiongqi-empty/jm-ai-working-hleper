@@ -15,10 +15,17 @@ public sealed record Shot(int Episode, int Number, string Title, string Prompt, 
         References.Parse(Prompt, ignore).Select(m => MarkerResolver.Clean(m.Name)).ToArray();
 }
 
-public sealed record AssetMatch(string Name, string[] Paths)
+public sealed record AssetMatch(string Name, string[] Paths, string? ManualPath = null)
 {
-    public string Status => Paths.Length switch { 0 => "缺图", 1 => "已匹配", _ => "同名待确认" };
-    public override string ToString() => $"{Status}    {Name}    {string.Join("  /  ", Paths)}";
+    public bool Resolved => Paths.Length == 1;
+    public bool Bound => ManualPath != null;
+    public string Status => Bound ? (Resolved ? "已绑定" : "绑定失效") : Paths.Length switch
+    {
+        0 => "缺图", 1 => "已匹配", _ => "同名待确认"
+    };
+    public string Detail => Bound ? $"→ {Path.GetFileNameWithoutExtension(ManualPath)}" :
+        Paths.Length switch { 0 => "点此查找相近素材", 1 => Paths[0], _ => $"{Paths.Length} 张同名图片，点此选择" };
+    public override string ToString() => ManualPath ?? (Paths.Length > 0 ? string.Join("\n", Paths) : Detail);
 }
 
 public sealed class StoryProject
@@ -140,8 +147,8 @@ public sealed class StoryProject
         {
             if (++entries > 30000) throw new InvalidDataException("项目文件过多，请选择单个分镜目录。");
             name = name.Replace('\\', '/');
-            if (name.Contains("__MACOSX/") || name.Split('/').Contains("..")) return;
-            if (IsImage(name)) project.Images.Add(name);
+            if (Path.IsPathRooted(name) || name.Contains("__MACOSX/") || name.Split('/').Contains("..")) return;
+            if (IsImage(name)) project.Images.Add(project.AssetFolder == null ? name : Path.Combine(project.AssetFolder, name));
             if (!Script(name)) return;
             using var stream = open();
             using var data = new MemoryStream();
@@ -161,6 +168,7 @@ public sealed class StoryProject
         }
         if (Directory.Exists(path))
         {
+            project.AssetFolder = Path.GetFullPath(path);
             foreach (string f in Files(path)) Add(Path.GetRelativePath(path, f), () => File.OpenRead(f));
         }
         else if (Script(path)) Add(Path.GetFileName(path), () => File.OpenRead(path));
@@ -182,16 +190,34 @@ public sealed class StoryProject
     {
         var images = Files(path).Where(IsImage).Take(30001).ToList();
         if (images.Count > 30000) throw new InvalidDataException("图片超过 30000 张，请选择较小的素材目录。");
-        Images.Clear(); Images.AddRange(images); Choices.Clear(); AssetFolder = path;
+        ReplaceFolder(path, images);
+    }
+
+    public void ReplaceFolder(string path, IEnumerable<string> images)
+    {
+        if (!string.Equals(AssetFolder, path, StringComparison.OrdinalIgnoreCase)) Choices.Clear();
+        Images.Clear();
+        Images.AddRange(images);
+        AssetFolder = path;
+    }
+
+    public bool Available(string path) => IsImage(path) && (Path.IsPathFullyQualified(path)
+        ? File.Exists(path) : Images.Contains(path, StringComparer.Ordinal));
+
+    public void Bind(string name, string path)
+    {
+        if (!Available(path) || !References.Valid(MarkerResolver.Clean(Path.GetFileNameWithoutExtension(path))))
+            throw new InvalidDataException("图片已不可用或文件名无效，请重新选择。");
+        Choices[name] = path;
     }
 
     public AssetMatch Match(string name)
     {
-        if (Choices.TryGetValue(name, out var file) && File.Exists(file)) return new(name, [file]);
+        if (Choices.TryGetValue(name, out var file)) return new(name, Available(file) ? [file] : [], file);
         // File names are authoritative. Never guess based on a truncated prefix or similar glyph.
         var ranks = Images.Select(p => (path: p, label: Path.GetFileNameWithoutExtension(p)))
             .Select(x => (x.path, rank: References.Rank(name, x.label)))
-            .Where(x => x.rank >= 2).ToList();
+            .Where(x => x.rank >= 2 && (!Path.IsPathFullyQualified(x.path) || File.Exists(x.path))).ToList();
         int best = ranks.Count == 0 ? 0 : ranks.Max(x => x.rank);
         return new(name, ranks.Where(x => x.rank == best).Select(x => x.path).ToArray());
     }

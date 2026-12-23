@@ -84,6 +84,15 @@ $finish = Wait-ForResult 'finish button' {
     $h = [Wizard]::Control($setup.MainWindowHandle,1)
     if ($h -ne [IntPtr]::Zero) { $h }
 }
+# Synthetic project for the installed WPF picker. Use only on this disposable runner.
+$studio = Join-Path $env:LOCALAPPDATA 'AIWorkAssistant\Studio'
+New-Item -ItemType Directory -Path $studio -Force | Out-Null
+$project = Join-Path $studio 'project.json'
+@{
+    TextBlocksOnly = $true
+    Shots = @(@{ Episode = 1; Number = 1; Title = 'Test'; Source = 'ep1.md'; Prompt = '@青禾观景室礼装：角色' })
+    Images = @('a/冬装.png', 'b/青禾观景厅礼服.png')
+} | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath $project -Encoding utf8
 [Wizard]::Click($finish)
 if (!$setup.WaitForExit(30000) -or $setup.ExitCode -ne 0) { throw 'Installer did not finish.' }
 $app = Wait-ForResult 'launch from the custom folder' {
@@ -93,6 +102,10 @@ $app = Wait-ForResult 'launch from the custom folder' {
 }
 powershell.exe -NoProfile -NonInteractive -File ./installer/check-settings.ps1 -MainHandle ($app.MainWindowHandle.ToInt64())
 if ($LASTEXITCODE -ne 0) { throw 'Workflow settings check failed.' }
+$null = Wait-ForResult 'manual binding persisted and original prompt intact' {
+    $saved = Get-Content $project -Raw | ConvertFrom-Json
+    $saved.Choices.'青禾观景室礼装' -eq 'b/青禾观景厅礼服.png' -and $saved.Shots[0].Prompt -eq '@青禾观景室礼装：角色'
+}
 $settings = Join-Path $env:LOCALAPPDATA 'AIWorkAssistant\Data\workflows.json'
 $null = Wait-ForResult 'default popup timeout 3 seconds, saved 7 seconds without changing hotkeys' {
     $reference = Get-Content $settings -Raw | ConvertFrom-Json | Where-Object { $_.definition.id -eq 'jimeng.reference' }

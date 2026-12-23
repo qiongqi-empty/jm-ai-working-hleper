@@ -2,6 +2,7 @@ using System.IO;
 using System.Text.Json;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Media;
 using Assistant.Core;
 using Microsoft.Win32;
 
@@ -150,15 +151,16 @@ public partial class MainWindow
         if (running != null || dialog) return;
         var folder = new OpenFolderDialog { Title = "选择人物、场景、道具图片的共同目录" };
         if (folder.ShowDialog(this) != true) return;
+        if (project.Choices.Count > 0 && !string.Equals(folder.FolderName, project.AssetFolder, StringComparison.OrdinalIgnoreCase) &&
+            MessageBox.Show(this, "更换目录会清除本项目的手动绑定，继续？", "更换素材目录", MessageBoxButton.OKCancel,
+                MessageBoxImage.Question, MessageBoxResult.Cancel) != MessageBoxResult.OK) return;
         dialog = true;
         ImportPage.IsEnabled = BoardPage.IsEnabled = false;
         try
         {
             var next = new StoryProject();
             await Task.Run(() => next.UseFolder(folder.FolderName));
-            project.AssetFolder = next.AssetFolder;
-            project.Images.Clear(); project.Images.AddRange(next.Images);
-            project.Choices.Clear();
+            project.ReplaceFolder(folder.FolderName, next.Images);
             SaveProject(); UpdateStory();
         }
         catch (Exception ex) { MessageBox.Show(this, ex.Message, "读取素材失败"); }
@@ -179,15 +181,6 @@ public partial class MainWindow
             UpdateStory();
         }
         catch (Exception ex) { MessageBox.Show(this, ex.Message); }
-    }
-
-    private void LinkAsset(object sender, RoutedEventArgs e)
-    {
-        if (Assets.SelectedItem is not AssetMatch item) { Log("请先选中本段要对应的素材名。"); return; }
-        var file = new OpenFileDialog { Filter = "素材图片|*.jpg;*.jpeg;*.png;*.webp;*.gif;*.bmp;*.avif;*.heic;*.tif;*.tiff" };
-        if (file.ShowDialog(this) != true) return;
-        project.Choices[item.Name] = file.FileName;
-        SaveProject(); UpdateStory();
     }
 
     private AssetMatch[] Matches(IEnumerable<Shot> shots) => project.Audit(shots, Ignore);
@@ -235,34 +228,53 @@ public partial class MainWindow
     {
         var group = VisibleShots.GroupBy(s => s.Episode).OrderBy(g => g.Key).ElementAtOrDefault(Episodes.SelectedIndex);
         episode = group?.ToArray() ?? [];
-        changing = true;
-        Shots.ItemsSource = episode.Select(s => (project.Done.Contains(s.ProgressKey) ? "✓ " : "") + s.Label).ToArray();
+
         int index = Array.FindIndex(episode, s => s.ProgressKey == focus);
         if (index < 0) index = Array.FindIndex(episode, s => !project.Done.Contains(s.ProgressKey));
-        Shots.SelectedIndex = episode.Length == 0 ? -1 : Math.Max(index, 0);
-        changing = false;
-        DisplayShot();
+        DisplayShot(episode.Length == 0 ? -1 : Math.Max(index, 0));
     }
 
-    private void ShotChanged(object sender, SelectionChangedEventArgs e) { if (!changing) DisplayShot(); }
+    private void ShotChanged(object sender, SelectionChangedEventArgs e) { if (!changing) DisplayShot(Shots.SelectedIndex); }
 
-    private void DisplayShot()
+    private void DisplayShot(int index)
     {
         changing = true;
-        currentShot = episode.ElementAtOrDefault(Shots.SelectedIndex);
+        currentShot = episode.ElementAtOrDefault(index);
         ScriptText.Text = currentShot?.Prompt ?? "";
         ScriptText.ScrollToHome();
         ShotTitle.Text = currentShot == null ? "提示词" : $"第 {currentShot.Number:00} 段   /   提示词";
         changing = false;
-        ShowAssets();
+        ShowAssets(index);
     }
 
-    private void ShowAssets()
+    private sealed record ShotRow(string Title, bool Problem, string Hint);
+
+    private void ShowAssets(int index)
     {
-        var items = currentShot == null ? [] : Matches([currentShot]);
+        var byName = Matches(episode).ToDictionary(m => m.Name);
+        AssetMatch[] ForShot(Shot shot) => shot.ReferenceNames(Ignore).Distinct().Select(n => byName[n]).ToArray();
+        var rows = episode.Select(shot =>
+        {
+            var issues = ForShot(shot).Where(m => !m.Resolved).Select(m => m.Name).ToArray();
+            string title = (project.Done.Contains(shot.ProgressKey) ? "✓ " : "") + shot.Label;
+            return new ShotRow(title, issues.Length > 0, issues.Length == 0 ? title : "待核对 · " + string.Join("、", issues));
+        }).ToArray();
+        changing = true;
+        if (Shots.ItemsSource is not ShotRow[] prior || !prior.SequenceEqual(rows)) Shots.ItemsSource = rows;
+        Shots.SelectedIndex = index;
+        if (index >= 0) Shots.ScrollIntoView(Shots.SelectedItem);
+        changing = false;
+
+        var items = currentShot == null ? [] : ForShot(currentShot);
         Assets.ItemsSource = items;
-        AssetHint.Text = $"{items.Length} 个引用名 · 本地对图不上传图片，画布仍按原名引用。";
-        int missing = Matches(episode).Count(m => m.Paths.Length != 1);
+        int problems = items.Count(m => !m.Resolved);
+        AssetBadge.Visibility = items.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
+        AssetBadge.Background = problems == 0 ? Brushes.SeaGreen : Brushes.Chocolate;
+        AssetStatus.Text = problems == 0 ? "✓" : "!";
+        AssetBadge.ToolTip = problems == 0 ? "本段素材全部匹配" : $"本段有 {problems} 项待核对";
+        AssetHint.Text = items.Length == 0 ? "本段没有待引用素材。" :
+            $"{items.Length} 个引用名 · 点击素材可绑定图片，本项目同名引用共用。";
+        int missing = byName.Values.Count(m => !m.Resolved);
         bool duplicate = episode.GroupBy(s => s.Number).Any(g => g.Count() > 1);
         EpisodeSummary.Text = duplicate ? "段号重复，请在导入页选择一个文件版本。" :
             $"共 {episode.Length} 段    已完成 {episode.Count(s => project.Done.Contains(s.ProgressKey))} 段    待核对 {missing} 项";
@@ -276,7 +288,7 @@ public partial class MainWindow
         if (index < 0) return;
         project.Done.Remove(currentShot.ProgressKey);
         currentShot = project.Shots[index] = episode[Shots.SelectedIndex] = currentShot with { Prompt = ScriptText.Text };
-        ShowAssets();
+        ShowAssets(Shots.SelectedIndex);
     }
 
     private bool SaveProject()
@@ -308,11 +320,18 @@ public partial class MainWindow
             MessageBox.Show(this, $"第 {empty.Number} 段提示词为空，请补充正文。");
             return;
         }
-        var missing = Matches(batch).Where(m => m.Paths.Length != 1).ToArray();
+        var missing = Matches(batch).Where(m => !m.Resolved).ToArray();
+        if (missing.FirstOrDefault(m => m.Bound) is { } stale)
+        {
+            ShowAssets(Shots.SelectedIndex);
+            MessageBox.Show(this, $"「{stale.Name}」的绑定已失效，请重新选择图片或解除绑定。");
+            return;
+        }
         string warning = missing.Length == 0 ? "本机素材检查通过。" : $"待核对 {missing.Length} 项，可能导致引用失败。\n" +
             string.Join("、", missing.Take(10).Select(m => m.Name)) + "\n确认这些图片已在画布上再继续。";
         if (MessageBox.Show(this, $"第 {batch[0].Episode} 集，从第 {batch[0].Number} 段开始，共 {batch.Length} 段。\n{warning}\n\n将覆盖剪贴板、移动鼠标、创建视频节点并调用自动引用素材。不会点击生成。\n切到即梦画布，双击第一段的空白位置。", "确认本集素材与执行范围", MessageBoxButton.OKCancel, MessageBoxImage.Information, MessageBoxResult.Cancel) != MessageBoxResult.OK) return;
         if (!SaveProject()) return;
+        var bindings = new AssetBindings(project);
         using var source = new CancellationTokenSource();
         generation++; gate.Pause(); running = source; groupRunning = true;
         notice?.Close();
@@ -336,7 +355,7 @@ public partial class MainWindow
             await Task.Run(async () =>
             {
                 var canvas = activeCanvas = await JimengCanvas.AwaitCanvas(source.Token, Report);
-                await new EpisodeRun(entry.Definition, entry.PopupTimeoutSeconds, offset).Run(batch, canvas, Report, Complete, source.Token);
+                await new EpisodeRun(entry.Definition, entry.PopupTimeoutSeconds, offset, bindings).Run(batch, canvas, Report, Complete, source.Token);
             });
             finished = true;
             message = "本集所选段落已完成。请在画布核对引用后自行生成。";

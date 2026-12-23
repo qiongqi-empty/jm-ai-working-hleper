@@ -33,7 +33,7 @@ static class GlyphTests
             return tile;
         }
         using var strokes = Open("strokes");
-        int verified = 0, blankVerified = 0;
+        int verified = 0, blankVerified = 0, boundRecovered = 0;
         foreach (int size in new[] { 11, 14, 16, 18 })
             foreach (string weight in new[] { "Regular", "Bold" })
                 foreach (string pair in new[] { "未末", "土士", "日目", "千干", "己已", "白百", "渔鱼", "媳娘", "娃姓", "天夫" })
@@ -43,6 +43,14 @@ static class GlyphTests
                     var different = Tile(strokes);
                     var proof = Prompt(before, size, wanted);
                     var popup = new Popup(new(0, 0, (int)Math.Round(240 * size / 14.0), 88), [before.Area]);
+                    var binding = new BoundGlyphs(wanted, (value, _) => [value == wanted ? before : different]);
+                    async Task<Candidate> Bound(Frame pixels, string? browser = null) =>
+                        (await PopupReader.Read(pixels, popup, wanted, _ => new Reading(wrong, .99),
+                            (_, _) => Task.FromResult<string?>(null), default, (_, _) => browser, binding: binding)).Single();
+                    var fixedRow = await Bound(before);
+                    if (fixedRow.VerifiedBinding && fixedRow.Name == wanted && fixedRow.VisualReading == wrong) boundRecovered++;
+                    if ((await Bound(different)).Name == wanted || (await Bound(before, wrong)).Name == wanted)
+                        throw new Exception($"Binding verification failed {pair} {size} {weight}");
                     async Task<bool> Select(Frame tile, bool collapse = false, bool blank = false)
                     {
                         var rows = await PopupReader.Read(tile, popup, wanted, _ => blank ? new Reading("", 0) : new Reading(collapse ? wanted : wrong, .98),
@@ -56,8 +64,14 @@ static class GlyphTests
                     if (await Select(before)) verified++;
                     else Console.WriteLine($"Skipped {pair} {size} {weight}");
                 }
+        check(boundRecovered == 80, $"bound glyphs recover {boundRecovered}/80 misreads, reject all different strokes and conflicting browser titles");
         check(blankVerified == 80, $"single unreadable short names recover {blankVerified}/80 and reject different strokes");
         check(verified == 80, "80 short names recover with identical glyphs and reject real stroke differences");
+        // Compare a single sharp reference of each weight/size with the whole
+        // resampled matrix. Never generate the reference from a blurred test row.
+        using var rivals = Open("bindingRivals");
+        BoundGlyphs? bindingMatrix = null;
+        int boundCrossScale = 0, boundPicks = 0, boundFalse = 0;
         PromptGlyphs? example = null;
         Frame? source = null;
         foreach (int size in Enumerable.Range(11, 6))
@@ -77,7 +91,27 @@ static class GlyphTests
                                 (_, _) => Task.FromResult<string?>(null), default, prompt: prompt);
                             return PopupSearch.Choice(Name, rows, out _) == 0;
                         }
+                        if (blur == 0 && scale == 1)
+                        {
+                            var templates = new[] { "抱娃的渔民她妇", "抱娃的渔民姐妇", "抱娃的渔民妮妇", "胞娃的渔民媳妇" }
+                                .ToDictionary(label => label, _ => Tile(rivals));
+                            templates[Name] = tile;
+                            templates[Other] = other;
+                            bindingMatrix = new BoundGlyphs(Name, (label, _) => templates.TryGetValue(label, out var sample) ? [sample] : []);
+                        }
+                        if (bindingMatrix!.Confirms(tile, tile.InkBounds(tile.Area), size, Name, Other)) boundCrossScale++;
+                        if (bindingMatrix.Confirms(other, other.InkBounds(other.Area), size, Name, Other))
+                            throw new Exception($"Incorrect bound name at {size} {weight} {blur} {scale}");
+                        async Task<bool> SelectBound(Frame f, Reading reading)
+                        {
+                            var rows = await PopupReader.Read(f, menu, Name, _ => reading,
+                                (_, _) => Task.FromResult<string?>(null), default,
+                                reread: (r, pad) => reader.Read(f, r, pad), binding: bindingMatrix);
+                            return PopupSearch.Choice(Name, rows, out _) == 0;
+                        }
                         var raw = reader.Read(tile, tile.Area);
+                        if (await SelectBound(tile, raw)) boundPicks++;
+                        if (await SelectBound(other, reader.Read(other, other.Area))) boundFalse++;
                         bool picked = await Picks(tile, raw);
                         if (raw.Text != Name) { errors++; if (picked) recovered++; }
                         if (picked) correct++; else Console.WriteLine($"Miss {size} {weight} {blur} {scale} {raw.Text} {prompt != null}");
@@ -86,6 +120,9 @@ static class GlyphTests
                         else throw new Exception($"False substitution at {size} {weight} {blur} {scale}");
                     }
         Console.WriteLine($"Matrix: {errors} raw errors, {recovered} recovered, {correct} picked, {rejected} different labels rejected");
+        check(boundCrossScale >= 128, $"bound glyph templates correct {boundCrossScale}/144 across blur and scale, no wrong substitutions");
+        check(boundFalse == 0, $"bound OCR and rereads reject real differences, {boundFalse}/144 false clicks");
+        check(boundPicks >= 128, $"bound OCR and rereads recover {boundPicks}/144 originals");
         check(falseClicks == 0, "144 real OCR negatives with a genuine character change");
         check(rejected == 144, "144 different single-character labels never promoted by spelling");
         check(correct == 144, "144 scaled, compressed, blurred labels with real model");

@@ -85,13 +85,16 @@ public interface IEpisodeCanvas : ICanvas
     Task DoubleClickNext(NodeOffset offset);
 }
 
-public sealed class EpisodeRun(Workflow reference, int timeout, NodeOffset offset)
+public sealed class EpisodeRun(Workflow reference, int timeout, NodeOffset offset, AssetBindings? bindings = null)
 {
     public async Task Run(Shot[] shots, IEpisodeCanvas canvas, Action<string> log, Action<Shot> complete, CancellationToken token)
     {
         if (!offset.Valid || shots.Length == 0 || shots.Select(s => s.Episode).Distinct().Count() != 1 ||
             shots.Any(s => string.IsNullOrWhiteSpace(s.Prompt)) || shots.Zip(shots.Skip(1)).Any(x => x.First.Number >= x.Second.Number))
             throw new InvalidDataException("请选择同一集内不重复、按顺序排列的段落，并检查偏移量。");
+        var choices = bindings ?? AssetBindings.Empty;
+        if (shots.SelectMany(s => s.ReferenceNames(reference.Ignore)).Any(n => choices.Resolve(n).Length == 0))
+            throw new InvalidOperationException("已绑定的图片不可用，请重新选择或解除绑定。");
         for (int i = 0; i < shots.Length; i++)
         {
             token.ThrowIfCancellationRequested();
@@ -127,7 +130,8 @@ public sealed class EpisodeRun(Workflow reference, int timeout, NodeOffset offse
                         throw new InvalidOperationException($"第 {shot.Number} 段第 {done + k + 1} 个标记与剧本「{wanted[done + k]}」不一致，已暂停。");
                 var runner = new Runner(reference, canvas, log, token,
                     new Observation(0, "", pending.Select(t => t.Name).ToArray(), 0), timeout,
-                    wanted.Take(done).Concat(wanted.Skip(done + pending.Length)).ToArray());
+                    wanted.Take(done).Concat(wanted.Skip(done + pending.Length)).Select(choices.Resolve).ToArray(),
+                    choices.ForPage(wanted, done, pending));
                 log(await runner.Run());
                 if (!runner.AllReplaced) throw new InvalidOperationException($"第 {shot.Number} 段有未确认的引用，已暂停，请核对当前节点。");
                 done += pending.Length;

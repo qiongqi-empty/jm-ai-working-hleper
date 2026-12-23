@@ -217,3 +217,11 @@ for size, name in [(14, '跟班甲'), (14, '大婶'), (18, '大婶'),
     draw.text((10, 88), name, font=face, fill=245, anchor='lm')
     story.extend(tile.tobytes())
 Path(__file__).with_name('storyRows.gray.gz').write_bytes(gzip.compress(story, mtime=0))
+
+# Sharp competing spellings for disputed cells in the bound-name OCR matrix.
+rivals = bytearray()
+for size in range(11, 17):
+    for weight in ('Regular', 'Bold'):
+        for label in ('抱娃的渔民她妇', '抱娃的渔民姐妇', '抱娃的渔民妮妇', '胞娃的渔民媳妇'):
+            rivals.extend(label_image(label, size, weight).tobytes())
+Path(__file__).with_name('bindingRivals.gray.gz').write_bytes(gzip.compress(rivals, mtime=0))

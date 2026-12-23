@@ -75,7 +75,7 @@ public static class PopupReader
         Frame frame, Popup popup, string target, Func<Rectangle, Reading> recognize,
         Func<Rectangle, Point, Task<string?>> fallback, CancellationToken token,
         Func<Rectangle, Point, string?>? browserName = null, PromptGlyphs? prompt = null,
-        Func<Rectangle, int, Reading>? reread = null)
+        Func<Rectangle, int, Reading>? reread = null, BoundGlyphs? binding = null)
     {
         var rows = new List<Candidate>();
         var rechecks = new List<(int Index, string Original, Rectangle Area, bool SingleUnreadable)>();
@@ -151,6 +151,14 @@ public static class PopupReader
             if (visualReading == null && prompt != null && !longer && !clipped && References.VisiblePrefix(text) == null)
                 (text, visualReading) = prompt.Verify(frame, ink, target, text, model,
                     !string.IsNullOrWhiteSpace(full), reading.Confidence < .82);
+            bool verifiedBinding = false;
+            if (binding != null && !longer && !clipped && string.IsNullOrWhiteSpace(full) &&
+                visualReading == null && model != target && (text.Length == 0 || text == model) &&
+                binding.Confirms(frame, ink, glyph, target, model))
+            {
+                (text, visualReading) = (target, model);
+                verifiedBinding = true;
+            }
             // For two Han characters, require an exact transcription AND
             // nearly identical pixels in both cells. Never infer a different word.
             if (target.Length == 2 && han && !clipped && string.IsNullOrWhiteSpace(full) &&
@@ -193,7 +201,7 @@ public static class PopupReader
             // are not unreadable rows and cannot become the base name.
             if (string.IsNullOrWhiteSpace(text) || (text == target && longer &&
                 (!clipped || ink.Width / glyph > target.Length + 2))) text = "";
-            rows.Add(new(text, point, text.Length == 0 && !longer, visualReading));
+            rows.Add(new(text, point, text.Length == 0 && !longer, visualReading) { VerifiedBinding = verifiedBinding });
         }
         foreach (var (index, original, area, singleUnreadable) in rechecks)
         {

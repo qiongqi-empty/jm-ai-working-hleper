@@ -5,9 +5,12 @@ namespace Assistant.Core;
 public record Target(string Name, Point Caret, int? AtX = null)
 {
     public bool BrowserText { get; init; } = AtX.HasValue;
+    public string? BoundName { get; init; }
+    public string PopupName => BoundName ?? Name;
 }
 public record Candidate(string Name, Point Center, bool Uncertain = false, string? VisualReading = null)
 {
+    public bool VerifiedBinding { get; init; }
     public bool Nearest { get; init; }
 }
 
@@ -21,7 +24,7 @@ public interface ICanvas
 }
 
 public sealed class Runner(Workflow workflow, ICanvas canvas, Action<string> progress, CancellationToken token, Observation? expected = null,
-    int popupTimeoutSeconds = PopupSearch.DefaultTimeoutSeconds, string[]? scriptNames = null)
+    int popupTimeoutSeconds = PopupSearch.DefaultTimeoutSeconds, string[]? scriptNames = null, AssetBindings? bindings = null)
 {
     public bool AllReplaced => successes > 0 && skipped == 0 && pending is { Count: 0 } && scanIssue == null;
     private readonly string[] ignored = workflow.Ignore.Select(MarkerResolver.Clean).ToArray();
@@ -99,6 +102,8 @@ public sealed class Runner(Workflow workflow, ICanvas canvas, Action<string> pro
                     break;
                 case "scan" when current == null:
                     targets = await canvas.Scan(workflow.Ignore);
+                    if (bindings != null)
+                        targets = targets.Select(t => t with { BoundName = bindings.Resolve(t) }).ToArray();
                     if (pending == null && expected != null && (canvas.Unreadable.Count != expected.Unreadable ||
                         !targets.Select(t => t.Name).SequenceEqual(expected.Names)))
                         throw new OperationCanceledException();
@@ -134,6 +139,11 @@ public sealed class Runner(Workflow workflow, ICanvas canvas, Action<string> pro
                     }
                     break;
                 case "open" when current != null && !selected && menu.Length == 0:
+                    if (current.PopupName.Length == 0 || ignored.Contains(current.PopupName))
+                    {
+                        Skip("绑定已失效、有歧义或在忽略名单中，请核对");
+                        break;
+                    }
                     trackSeparator = targets.Count(t => t.Name == current.Name ||
                         References.SeparatorVariant(current.Name, t.Name)) == 1;
                     var fresh = await Locate(current);
@@ -147,10 +157,12 @@ public sealed class Runner(Workflow workflow, ICanvas canvas, Action<string> pro
                         Skip("重新扫描两次仍无法定位，请检查滚动位置或录屏遮挡");
                         break;
                     }
-                    current = fresh[occurrence];
+                    current = fresh[occurrence] with { BoundName = current.BoundName };
                     freshCount = fresh.Length;
                     unreadableBefore = canvas.Unreadable.Count;
-                    progress($"正在匹配「{current.Name}」，等待候选加载（最多 {popupTimeoutSeconds} 秒）。");
+                    if (current.Name != current.PopupName)
+                        progress($"已定位提示词「{current.Name}」，按绑定素材「{current.PopupName}」选择候选。");
+                    progress($"正在匹配「{current.PopupName}」，等待候选加载（最多 {popupTimeoutSeconds} 秒）。");
                     token.ThrowIfCancellationRequested();
                     var result = await canvas.Open(current, popupTimeoutSeconds);
                     menu = result.Candidates;
@@ -160,10 +172,10 @@ public sealed class Runner(Workflow workflow, ICanvas canvas, Action<string> pro
                         // A failed row detector does not mean the overlay is gone.
                         await canvas.Dismiss();
                     }
-                    else progress($"「{current.Name}」{PopupSearch.Describe(menu)}");
+                    else progress($"「{current.PopupName}」{PopupSearch.Describe(menu)}");
                     break;
                 case "choose" when menu.Length > 0 && current != null:
-                    int index = PopupSearch.Choice(current.Name, menu, out _);
+                    int index = PopupSearch.Choice(current.PopupName, menu, out _);
                     token.ThrowIfCancellationRequested();
                     if (index == -1)
                     {
@@ -173,6 +185,14 @@ public sealed class Runner(Workflow workflow, ICanvas canvas, Action<string> pro
                     else
                     {
                         var candidate = menu[index];
+                        if (current.Name != current.PopupName &&
+                            (candidate.Name == current.Name || (candidate.VisualReading == current.Name && !candidate.VerifiedBinding)))
+                        {
+                            Skip("候选仍为提示词原名，未确认绑定素材");
+                            await canvas.Dismiss();
+                            menu = [];
+                            break;
+                        }
                         if (ignored.Any(n => References.CouldReferTo(n, candidate.Name) ||
                             (candidate.VisualReading is { } raw && References.CouldReferTo(n, raw))))
                         {
@@ -181,10 +201,10 @@ public sealed class Runner(Workflow workflow, ICanvas canvas, Action<string> pro
                             menu = [];
                             break;
                         }
-                        int rank = References.Rank(current.Name, candidate.Name);
+                        int rank = References.Rank(current.PopupName, candidate.Name);
                         if (rank is 1 or 2 or References.SeparatorMatch &&
-                            (targets.Any(t => t.Name != current.Name && References.CouldReferTo(t.Name, candidate.Name)) ||
-                             scriptNames?.Any(n => n != current.Name && References.CouldReferTo(n, candidate.Name)) == true))
+                            (targets.Any(t => t.PopupName != current.PopupName && References.CouldReferTo(t.PopupName, candidate.Name)) ||
+                             scriptNames?.Any(n => n != current.PopupName && References.CouldReferTo(n, candidate.Name)) == true))
                         {
                             Skip(rank switch
                             {
@@ -198,21 +218,24 @@ public sealed class Runner(Workflow workflow, ICanvas canvas, Action<string> pro
                         }
                         if (menu[index].VisualReading is { } original)
                         {
-                            if (targets.Any(t => t.Name != current.Name && References.Rank(t.Name, original) >= References.SeparatorMatch))
+                            if (targets.Any(t => t.PopupName != current.PopupName && References.Rank(t.PopupName, original) >= References.SeparatorMatch) ||
+                                scriptNames?.Any(n => n != current.PopupName && References.Rank(n, original) >= References.SeparatorMatch) == true)
                             {
                                 Skip("候选初读与本批其他名称相符，无法排除近名素材");
                                 await canvas.Dismiss();
                                 menu = [];
                                 break;
                             }
-                            if (menu[index].Nearest)
-                                progress(original == current.Name
+                            if (candidate.VerifiedBinding)
+                                progress($"第 {index + 1} 行读作「{original}」，已按绑定名「{current.PopupName}」核对字形。");
+                            else if (menu[index].Nearest)
+                                progress(original == current.PopupName
                                     ? $"第 {index + 1} 行为唯一低置信度同名项「{original}」，请复核引用。"
-                                    : $"第 {index + 1} 行「{original}」为唯一近名项，备选字吻合「{current.Name}」，请复核引用。");
-                            else progress($"第 {index + 1} 行读作「{original}」，经本机复核匹配「{current.Name}」。");
+                                    : $"第 {index + 1} 行「{original}」为唯一近名项，备选字吻合「{current.PopupName}」，请复核引用。");
+                            else progress($"第 {index + 1} 行读作「{original}」，经本机复核匹配「{current.PopupName}」。");
                         }
                         if (rank == References.SeparatorMatch)
-                            progress($"第 {index + 1} 行「{menu[index].Name}」与「{current.Name}」仅分隔符不同（如间隔号或连字符），已确认唯一匹配。");
+                            progress($"第 {index + 1} 行「{menu[index].Name}」与「{current.PopupName}」仅分隔符不同（如间隔号或连字符），已确认唯一匹配。");
                         if (rank == 1) progress($"仅有一个可见前缀匹配「{menu[index].Name}」，隐藏部分无法核实，请复核引用。");
                         if (!await canvas.Choose(menu[index]))
                         {
