@@ -107,6 +107,10 @@ static class GlyphTests
                             var rows = await PopupReader.Read(f, menu, Name, _ => reading,
                                 (_, _) => Task.FromResult<string?>(null), default,
                                 reread: (r, pad) => reader.Read(f, r, pad), binding: bindingMatrix);
+                            if (ReferenceEquals(f, tile) && size == 11 && weight == "Bold" && blur == .8 && scale == .88)
+                                check(rows.Single() is { WholeRowConfirmed: true, VisualReading: "抱娃的渔民姐妇", Name: Name } &&
+                                    PopupSearch.Choice(Name, rows, out _) == 0,
+                                    "v0.3.2 missed 11px 姐/媳 candidate now confirmed by two complete OCR reads");
                             return PopupSearch.Choice(Name, rows, out _) == 0;
                         }
                         var raw = reader.Read(tile, tile.Area);
@@ -122,7 +126,7 @@ static class GlyphTests
         Console.WriteLine($"Matrix: {errors} raw errors, {recovered} recovered, {correct} picked, {rejected} different labels rejected");
         check(boundCrossScale >= 128, $"bound glyph templates correct {boundCrossScale}/144 across blur and scale, no wrong substitutions");
         check(boundFalse == 0, $"bound OCR and rereads reject real differences, {boundFalse}/144 false clicks");
-        check(boundPicks >= 128, $"bound OCR and rereads recover {boundPicks}/144 originals");
+        check(boundPicks >= 132, $"bound OCR and rereads recover {boundPicks}/144 originals");
         check(falseClicks == 0, "144 real OCR negatives with a genuine character change");
         check(rejected == 144, "144 different single-character labels never promoted by spelling");
         check(correct == 144, "144 scaled, compressed, blurred labels with real model");
