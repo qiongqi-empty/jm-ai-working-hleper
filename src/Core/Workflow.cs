@@ -88,19 +88,37 @@ public static class References
     // prefix or an unmarked substring to a match.
     internal static int DisplayUnits(string value) => value.Sum(c => c >= '\u2e80' ? 2 : 1);
 
+    public static string? VisiblePrefix(string text) =>
+        text.EndsWith('…') || text.EndsWith("...", StringComparison.Ordinal)
+            ? text.TrimEnd('…', '.') : null;
+
+    // Only the declared export suffix is an alias. The root and every
+    // character of an outfit descriptor are part of the asset's identity.
     public static int Rank(string name, string candidate)
     {
         if (candidate == name) return 3;
         if (candidate.StartsWith(name + "_智能", StringComparison.Ordinal) &&
             Regex.IsMatch(candidate[name.Length..], @"\A_智能超清 *4[kK]\z")) return 2;
 
-        if (!candidate.EndsWith('…') && !candidate.EndsWith("...", StringComparison.Ordinal)) return 0;
-        string visible = candidate.TrimEnd('…', '.');
+        string? visible = VisiblePrefix(candidate);
+        if (visible == null) return 0;
+        // A short name and the full 4K suffix fit the list. Do not turn
+        // 柳如烟_智能… (e.g. a different costume) into an export by guessing.
+        if (DisplayUnits(name) < 14) return 0;
         if (visible.StartsWith(name + "_智能", StringComparison.Ordinal) &&
             Regex.IsMatch(visible[name.Length..], @"\A_智能(?:超(?:清(?: *4)?)?)?\z")) return 1;
+
         if (DisplayUnits(name) < 18) return 0;
-        if (visible == name + "_" || visible == name + "_智") return 1;
-        return DisplayUnits(visible) >= 18 && name.StartsWith(visible, StringComparison.Ordinal) ? 1 : 0;
+        int split = name.LastIndexOfAny(['_', '-', '－', '—', '·', '（', '(', '/', ' ']);
+        if (visible == name + "_" || visible == name + "_智") return split < 0 ? 1 : 0;
+
+        // A clipped original must be a strict prefix. If its entire name
+        // is already visible, the dots hide a different extension.
+        if (visible.Length >= name.Length || DisplayUnits(visible) < 18 ||
+            !name.StartsWith(visible, StringComparison.Ordinal)) return 0;
+        // Never infer across a hidden separator or from the actor alone.
+        if (split >= 0 && (visible.Length <= split + 1 || DisplayUnits(visible[(split + 1)..]) < 6)) return 0;
+        return 1;
     }
 
     public static int Unique(string name, IReadOnlyList<string> candidates)

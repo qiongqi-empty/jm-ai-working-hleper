@@ -26,8 +26,10 @@ public static class PopupSearch
             (index >= 0 && rows[index].Name != name && rows.Any(c => c.Name.Length == 0));
         if (index >= 0 && References.Rank(name, rows[index].Name) == 1)
         {
-            string visible = rows[index].Name.TrimEnd('…', '.');
-            if (rows.Where((_, i) => i != index).Any(r => r.Name.StartsWith(visible, StringComparison.Ordinal)))
+            string visible = References.VisiblePrefix(rows[index].Name)!;
+            if (rows.Where((_, i) => i != index).Any(r =>
+                r.Name.StartsWith(visible, StringComparison.Ordinal) ||
+                (References.VisiblePrefix(r.Name) is { } other && visible.StartsWith(other, StringComparison.Ordinal))))
                 uncertain = true;
         }
         return uncertain ? -1 : index;
@@ -41,6 +43,7 @@ public static class PopupSearch
         delay ??= Task.Delay;
         Candidate? previous = null;
         long unchangedSince = 0;
+        Candidate[]? previousRows = null;
         string reason = "未检测到素材弹窗";
         while (true)
         {
@@ -55,21 +58,25 @@ public static class PopupSearch
                 if (index >= 0)
                 {
                     current = rows[index];
-                    if (References.Rank(name, current.Name) == 1)
+                    if (current.Name != name)
                     {
-                        // A second prefix match can arrive after the first.
-                        if (previous != current) unchangedSince = milliseconds();
-                        else if (milliseconds() - unchangedSince >= 600) return new(rows);
+                        // Let the exact original or a second variant load first.
+                        // A changed list invalidates the earlier fallback decision.
+                        long elapsed = milliseconds();
+                        if (previous != current || previousRows == null || !previousRows.SequenceEqual(rows))
+                            unchangedSince = elapsed;
+                        else if (elapsed >= 2000 && elapsed - unchangedSince >= 600) return new(rows);
                     }
                     else if (remaining <= 0 || previous == current) return new(rows);
                 }
-                reason = Describe(rows) + (current != null ? "省略候选尚未稳定，无法核实隐藏名称" :
+                reason = Describe(rows) + (current != null ? "备选列表尚未稳定，未确认唯一匹配" :
                     !uncertain && index < 0 && rows.Any(c => References.Rank(name, c.Name) > 0) ? "列表中有多个同名候选" :
-                    uncertain ? "仍有未读清的候选，无法排除重名" : "未找到唯一同名项");
+                    uncertain ? "存在未读清或同前缀候选，无法排除重名" : "未找到唯一同名项");
             }
             else if (rows != null) reason = "弹窗已出现，但候选名称仍未加载或无法读清";
             if (remaining <= 0) return new([], reason);
             previous = current;
+            previousRows = rows;
             await delay((int)Math.Min(remaining, IntervalMs), token);
         }
     }

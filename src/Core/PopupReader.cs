@@ -96,8 +96,9 @@ public static class PopupReader
             string text = Normalize(reading.Text);
             // An accessible full title can disambiguate identical prefixes
             // and must veto a different name even when the visible part fits.
-            string? full = clipped || longer || text != target || reading.Confidence < .82
-                ? browserName?.Invoke(row, point) : null;
+            // Also check an apparent exact match: OCR may have dropped
+            // the costume qualifier, punctuation or a trailing digit.
+            string? full = browserName?.Invoke(row, point);
             if (!string.IsNullOrWhiteSpace(full))
             {
                 full = MarkerResolver.Clean(full);
@@ -105,18 +106,24 @@ public static class PopupReader
             }
             else
             {
-                if (reading.Confidence < .82 || string.IsNullOrWhiteSpace(text) ||
-                    (References.Rank(target, text) == 0 && (!longer || clipped)))
+                double minimum = target.Length <= 3 && text == target ? .90 : .82;
+                if (reading.Confidence < minimum || string.IsNullOrWhiteSpace(text) ||
+                    (References.Rank(target, text) == 0 && !longer && !clipped))
                 {
                     string? alternate = await fallback(row, point);
                     if (!string.IsNullOrWhiteSpace(alternate)) text = Normalize(alternate);
-                    else if (reading.Confidence < .82) text = "";
+                    else if (reading.Confidence < minimum) text = "";
                 }
-                if (!clipped && References.Rank(target, text) == 1) text = "";
+                if (References.VisiblePrefix(text) is { } prefix &&
+                    (!clipped || Math.Abs(ink.Width / glyph - References.DisplayUnits(prefix) / 2.0 - 1) > 1.2))
+                    text = "";
+                if (text == target && !han && ink.Width / glyph > References.DisplayUnits(target) / 2.0 + 1.2)
+                    text = "";
             }
-            if (string.IsNullOrWhiteSpace(text) || (text == target && longer && !clipped) ||
-                ((text.Contains('…') || text.Contains("...")) && References.Rank(target, text) != 1))
-                text = "";
+            // Keep visibly different clipped outfits in the list. They
+            // are not unreadable rows and cannot become the base name.
+            if (string.IsNullOrWhiteSpace(text) || (text == target && longer &&
+                (!clipped || ink.Width / glyph > target.Length + 2))) text = "";
             rows.Add(new(text, point, text.Length == 0 && !longer));
         }
         return rows.ToArray();

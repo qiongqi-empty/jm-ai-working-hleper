@@ -236,6 +236,7 @@ using (var stream = new System.IO.Compression.GZipStream(compressed, System.IO.C
 using (var reader = new LocalOcr())
 {
     await LongNames.Run(reader, Check);
+    await PersonNames.Run(reader, Check);
     using var lawnFile = File.OpenRead(Path.Combine(AppContext.BaseDirectory, "fixtures", "lawn.gray.gz"));
     using var lawnStream = new System.IO.Compression.GZipStream(lawnFile, System.IO.Compression.CompressionMode.Decompress);
     var tile = new byte[240 * 88];

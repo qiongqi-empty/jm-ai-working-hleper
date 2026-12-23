@@ -83,6 +83,13 @@ internal sealed class TestMenu : Form
         window.Verify(ocr, new Frame(320, 320, new byte[320 * 320]), first, new Point(210, 282),
             "林知夏", 4, 1, new Rectangle(92, 120, 45, 24));
 
+        var costumes = window.Render(new Frame(320, 320, Fixture("costumes.gray.gz", 320 * 320)));
+        var empty = new Frame(320, 320, new byte[320 * 320]);
+        window.Verify(ocr, empty, costumes, new Point(210, 282),
+            "柳如烟", 4, 3, new Rectangle(92, 225, 45, 24));
+        window.Verify(ocr, empty, costumes, new Point(160, 282),
+            "柳如烟_慈善晚宴高定礼服", 4, 1, new Rectangle(92, 120, 164, 24));
+
         // Same overlap as the failing layout, cropped to the popup neighborhood.
         const int width = 480, height = 320;
         var canvas = new Frame(width, height, new byte[width * height]);

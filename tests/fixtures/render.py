@@ -49,3 +49,15 @@ for filename, label in [('village', '白沙湾村口晒谷场与村部_…'), ('
     draw.rounded_rectangle((15, 55, 54, 94), 10, 170)
     draw.text((65, 75), label, font=face, fill=245, anchor='lm')
     Path(__file__).with_name(filename + '.gray.gz').write_bytes(gzip.compress(image.tobytes(), mtime=0))
+
+# A variant that looks like another complete costume until the final dots.
+image = Image.new('L', (320, 320), 12)
+draw = ImageDraw.Draw(image)
+draw.rounded_rectangle((40, 20, 279, 263), 15, 38)
+draw.text((52, 35), '引用素材', fill=110, font=font, anchor='lm')
+for i, label in enumerate(['柳如烟_慈善晚宴高定礼服…', '柳如烟_慈善晚宴高定礼服',
+                           '柳如烟_智能超清 4K', '柳如烟']):
+    y = 80 + 52*i
+    draw.rounded_rectangle((52,y-16,83,y+15), 8, 150)
+    draw.text((92,y), label, fill=245, font=font, anchor='lm')
+Path(__file__).with_name('costumes.gray.gz').write_bytes(gzip.compress(image.tobytes(),mtime=0))
