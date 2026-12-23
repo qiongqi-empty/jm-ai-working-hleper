@@ -44,13 +44,13 @@ internal sealed class TestMenu : Form
     }
 
     private void Verify(LocalOcr ocr, Frame before, Frame after, Point caret, string wanted, int rows,
-        int index, Rectangle expected, int editorWidth = 666)
+        int index, Rectangle expected, int editorWidth = 666, PromptGlyphs? prompt = null)
     {
         var popup = after.OpenedMenu(caret, before, editorWidth, out var issue) ?? throw new Exception(issue ?? "Missing popup");
         if (popup.Rows.Length != rows) throw new Exception($"Wrong row count {popup.Rows.Length}");
         var result = Task.Run(async () => await PopupSearch.Wait(wanted,
             async () => await PopupReader.Read(after, popup, wanted, r => ocr.Read(after, r),
-                (_, _) => Task.FromResult<string?>(null), default), default)).GetAwaiter().GetResult();
+                (_, _) => Task.FromResult<string?>(null), default, prompt: prompt), default)).GetAwaiter().GetResult();
         Console.WriteLine(PopupSearch.Describe(result.Candidates));
         int row = PopupSearch.Choice(wanted, result.Candidates, out _);
         if (row != index) throw new Exception($"Wrong candidate index {row}");
@@ -82,6 +82,16 @@ internal sealed class TestMenu : Form
         var first = window.Render(new Frame(320, 320, Fixture("popup.gray.gz", 320 * 320)));
         window.Verify(ocr, new Frame(320, 320, new byte[320 * 320]), first, new Point(210, 282),
             "林知夏", 4, 1, new Rectangle(92, 120, 45, 24));
+
+        var fisher = window.Render(new Frame(320, 240, Fixture("fisher.gray.gz", 320 * 240)));
+        var prompt = new Frame(666, 60, new byte[666 * 60]);
+        for (int y = 0; y < 32; y++)
+            Array.Copy(fisher.Gray, (62 + y) * 320 + 88, prompt.Gray, (12 + y) * 666 + 50, 128);
+        const string wanted = "抱娃的渔民媳妇";
+        var glyphs = PromptGlyphs.Capture(prompt, prompt.Area, new Target(wanted, new Point(152, 30), 41))
+            ?? throw new Exception("Missing prompt crop");
+        window.Verify(ocr, new Frame(320, 240, new byte[320 * 240]), fisher, new Point(160, 180),
+            wanted, 2, 0, new Rectangle(93, 70, 98, 20), prompt: glyphs);
 
         var costumes = window.Render(new Frame(320, 320, Fixture("costumes.gray.gz", 320 * 320)));
         var empty = new Frame(320, 320, new byte[320 * 320]);

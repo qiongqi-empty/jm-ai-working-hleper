@@ -16,6 +16,7 @@
     <None Include="../../tests/fixtures/popup.gray.gz" Link="popup.gray.gz" CopyToOutputDirectory="Always" />
     <None Include="../../tests/fixtures/costumes.gray.gz" Link="costumes.gray.gz" CopyToOutputDirectory="Always" />
     <None Include="../../tests/fixtures/village.gray.gz" Link="village.gray.gz" CopyToOutputDirectory="Always" />
+    <None Include="../../tests/fixtures/fisher.gray.gz" Link="fisher.gray.gz" CopyToOutputDirectory="Always" />
     <None Include="../../tests/fixtures/lawn.gray.gz" Link="lawn.gray.gz" CopyToOutputDirectory="Always" />
   </ItemGroup>
 </Project>

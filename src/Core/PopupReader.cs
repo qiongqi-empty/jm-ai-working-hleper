@@ -70,7 +70,7 @@ public static class PopupReader
     public static async Task<Candidate[]> Read(
         Frame frame, Popup popup, string target, Func<Rectangle, Reading> recognize,
         Func<Rectangle, Point, Task<string?>> fallback, CancellationToken token,
-        Func<Rectangle, Point, string?>? browserName = null)
+        Func<Rectangle, Point, string?>? browserName = null, PromptGlyphs? prompt = null)
     {
         var rows = new List<Candidate>();
         bool han = target.All(c => c is >= '\u3400' and <= '\u9fff');
@@ -93,7 +93,8 @@ public static class PopupReader
             var reading = recognize(area);
             bool clipped = row.Right - ink.Right <= glyph * 1.6 && EndsInDots(frame, ink, glyph);
             string Normalize(string value) => NormalizeClip(MarkerResolver.Clean(value), target, ink, glyph, clipped);
-            string text = Normalize(reading.Text);
+            string model = Normalize(reading.Text);
+            string text = model;
             // An accessible full title can disambiguate identical prefixes
             // and must veto a different name even when the visible part fits.
             // Also check an apparent exact match: OCR may have dropped
@@ -120,11 +121,15 @@ public static class PopupReader
                 if (text == target && !han && ink.Width / glyph > References.DisplayUnits(target) / 2.0 + 1.2)
                     text = "";
             }
+            string? visualReading = null;
+            if (prompt != null && !longer && !clipped && References.VisiblePrefix(text) == null)
+                (text, visualReading) = prompt.Verify(frame, ink, target, text, model,
+                    !string.IsNullOrWhiteSpace(full), reading.Confidence < .82);
             // Keep visibly different clipped outfits in the list. They
             // are not unreadable rows and cannot become the base name.
             if (string.IsNullOrWhiteSpace(text) || (text == target && longer &&
                 (!clipped || ink.Width / glyph > target.Length + 2))) text = "";
-            rows.Add(new(text, point, text.Length == 0 && !longer));
+            rows.Add(new(text, point, text.Length == 0 && !longer, visualReading));
         }
         return rows.ToArray();
     }

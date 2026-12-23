@@ -237,6 +237,7 @@ using (var reader = new LocalOcr())
 {
     await LongNames.Run(reader, Check);
     await PersonNames.Run(reader, Check);
+    await GlyphTests.Run(reader, Check);
     using var lawnFile = File.OpenRead(Path.Combine(AppContext.BaseDirectory, "fixtures", "lawn.gray.gz"));
     using var lawnStream = new System.IO.Compression.GZipStream(lawnFile, System.IO.Compression.CompressionMode.Decompress);
     var tile = new byte[240 * 88];
@@ -399,7 +400,16 @@ if (args.Length > 0)
         if (menu != null)
         {
             string name = t switch { 2 => "许曼妮", 6 => "心腹佣人", 8 => "林知夏", 14 => "庄园海选草坪", _ => throw new Exception() };
-            var rows = await PopupReader.Read(frame, menu, name, r => ocr.Read(frame, r), (_, _) => Task.FromResult<string?>(null), default);
+            var original = new Frame(1424, 1326, File.ReadAllBytes(Path.Combine(args[0], "test0.gray")));
+            var marker = original.LeadingMarkers(original.Editor()).Single(m => m.Caret.Y == anchor.Y);
+            var prompt = PromptGlyphs.Capture(original, original.Editor(), new Target(name, marker.Caret));
+            var rows = await PopupReader.Read(frame, menu, name, r => ocr.Read(frame, r), (_, _) => Task.FromResult<string?>(null), default, prompt: prompt);
+            if (t == 14)
+            {
+                var misread = await PopupReader.Read(frame, menu, name, _ => new Reading("庄园海选草评", .99),
+                    (_, _) => Task.FromResult<string?>(null), default, prompt: prompt);
+                Check(PopupSearch.Choice(name, misread, out _) == 0, "recorded pixels confirm lawn despite injected one-character error");
+            }
             Console.WriteLine($"Frame {t}s  {PopupSearch.Describe(rows)} {rows[0].Center}");
             var ready = await PopupSearch.Wait(name, () => Task.FromResult<Candidate[]?>(rows), default);
             int index = References.Unique(name, ready.Candidates.Select(c => c.Name).ToArray());

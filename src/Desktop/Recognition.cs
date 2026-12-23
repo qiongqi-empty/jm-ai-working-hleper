@@ -117,12 +117,17 @@ internal static class Recognition
 
         var markers = frame.LeadingMarkers(box).ToArray();
         OcrEngine? engine = null;
+        var browserPoints = new HashSet<Point>();
         async Task<string?> ReadMarker(Marker marker)
         {
             token.ThrowIfCancellationRequested();
             try
             {
-                if (LineAt(marker, origin) is { } value) return value;
+                if (LineAt(marker, origin) is { } value)
+                {
+                    browserPoints.Add(marker.Caret);
+                    return value;
+                }
             }
             catch (Exception ex) when (ex is ElementNotAvailableException or InvalidOperationException or COMException or NotSupportedException or ArgumentException) { }
 
@@ -148,6 +153,8 @@ internal static class Recognition
 
         var targets = await MarkerResolver.Combine(ranges, markers, ReadMarker, ignore, unreadable);
         token.ThrowIfCancellationRequested();
+        for (int i = 0; i < targets.Length; i++)
+            if (browserPoints.Contains(targets[i].Caret)) targets[i] = targets[i] with { BrowserText = true };
         // A provider may expose only the focused paragraph. Do not
         // treat one accessible hit as proof the entire editor was read.
         if (ranges.Count > 0 && markers.Length > 1 && markers.All(m => ranges.Any(m.Near))) return targets;
@@ -204,7 +211,7 @@ internal static class Recognition
     }
 
     internal static Task<Candidate[]> Labels(Frame frame, Popup popup, Point origin, string target,
-        Action<string> warning, CancellationToken token)
+        PromptGlyphs? prompt, Action<string> warning, CancellationToken token)
     {
         string? BrowserName(Rectangle row, Point point)
         {
@@ -249,6 +256,6 @@ internal static class Recognition
             return null;
         }
 
-        return PopupReader.Read(frame, popup, target, row => ReadLocal(frame, row, warning), Alternative, token, BrowserName);
+        return PopupReader.Read(frame, popup, target, row => ReadLocal(frame, row, warning), Alternative, token, BrowserName, prompt);
     }
 }

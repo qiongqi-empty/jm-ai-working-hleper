@@ -2,8 +2,11 @@ using System.Drawing;
 
 namespace Assistant.Core;
 
-public record Target(string Name, Point Caret, int? AtX = null);
-public record Candidate(string Name, Point Center, bool Uncertain = false);
+public record Target(string Name, Point Caret, int? AtX = null)
+{
+    public bool BrowserText { get; init; } = AtX.HasValue;
+}
+public record Candidate(string Name, Point Center, bool Uncertain = false, string? VisualReading = null);
 
 public interface ICanvas
 {
@@ -142,6 +145,8 @@ public sealed class Runner(Workflow workflow, ICanvas canvas, Action<string> pro
                             menu = [];
                             break;
                         }
+                        if (menu[index].VisualReading is { } original)
+                            progress($"第 {index + 1} 行读作「{original}」，与提示词「{current.Name}」逐字图像一致，已复核。");
                         if (rank == 1) progress($"仅有一个可见前缀匹配「{menu[index].Name}」，隐藏部分无法核实，请复核引用。");
                         if (!await canvas.Choose(menu[index]))
                         {

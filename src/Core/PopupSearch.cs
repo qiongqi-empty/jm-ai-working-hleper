@@ -35,6 +35,20 @@ public static class PopupSearch
         return uncertain ? -1 : index;
     }
 
+    private static string Difference(string target, Candidate[] rows)
+    {
+        for (int i = 0; i < rows.Length; i++)
+        {
+            string value = rows[i].Name;
+            if (value.Length != target.Length || value == target || value.Any(char.IsSurrogate) || target.Any(char.IsSurrogate)) continue;
+            int j = 0;
+            while (value[j] == target[j]) j++;
+            if (value.AsSpan(j + 1).SequenceEqual(target.AsSpan(j + 1)))
+                return $"第 {i + 1} 行第 {j + 1} 字不同，提示词「{target[j]}」，候选「{value[j]}」，无法确认同名";
+        }
+        return "未找到唯一同名项";
+    }
+
     public static async Task<MenuResult> Wait(string name, Func<Task<Candidate[]?>> sample,
         CancellationToken token, Func<long>? milliseconds = null, Func<int, CancellationToken, Task>? delay = null)
     {
@@ -58,7 +72,7 @@ public static class PopupSearch
                 if (index >= 0)
                 {
                     current = rows[index];
-                    if (current.Name != name)
+                    if (current.Name != name || current.VisualReading != null)
                     {
                         // Let the exact original or a second variant load first.
                         // A changed list invalidates the earlier fallback decision.
@@ -71,7 +85,7 @@ public static class PopupSearch
                 }
                 reason = Describe(rows) + (current != null ? "备选列表尚未稳定，未确认唯一匹配" :
                     !uncertain && index < 0 && rows.Any(c => References.Rank(name, c.Name) > 0) ? "列表中有多个同名候选" :
-                    uncertain ? "存在未读清或同前缀候选，无法排除重名" : "未找到唯一同名项");
+                    uncertain ? "存在未读清或同前缀候选，无法排除重名" : Difference(name, rows));
             }
             else if (rows != null) reason = "弹窗已出现，但候选名称仍未加载或无法读清";
             if (remaining <= 0) return new([], reason);

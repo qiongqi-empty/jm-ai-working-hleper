@@ -109,7 +109,8 @@ public sealed partial class Frame
 
 public static class MarkerResolver
 {
-    public static string Clean(string text) => text.Replace("\u200B", "").Replace("\uFEFF", "");
+    public static string Clean(string text) => text.Replace("\u200B", "").Replace("\uFEFF", "")
+        .Replace("\u2060", "").Replace("\u200E", "").Replace("\u200F", "");
 
     // The visual bounds already confirm the punctuation. A text provider may
     // insert zero-width separators between the @, the label and the colon.
