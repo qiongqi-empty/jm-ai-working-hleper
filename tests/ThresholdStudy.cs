@@ -2,7 +2,7 @@ using System.Drawing;
 using System.IO.Compression;
 using Assistant.Core;
 
-// Diagnostic comparison only. A normalized edit distance is NOT a selection rule.
+// Compare the real selector with diagnostic cutoffs. A normalized edit distance is NOT a selection rule.
 static class ThresholdStudy
 {
     private static double Similarity(string wanted, string observed)
@@ -26,6 +26,7 @@ static class ThresholdStudy
     public static async Task Run()
     {
         using var reader = new LocalOcr();
+        int clearMisses = 0;
         var results = new List<(bool Original, bool Exact, double Confidence, double Similarity, bool Selected)>();
         static GZipStream Open(string name) => new(File.OpenRead(Path.Combine(
             AppContext.BaseDirectory, "fixtures", name + ".gray.gz")), CompressionMode.Decompress);
@@ -37,8 +38,13 @@ static class ThresholdStudy
             var popup = new Popup(new(0, 0, (int)Math.Round(font * 240 / 14.0), 88), [frame.Area]);
             var rows = await PopupReader.Read(frame, popup, name, _ => read,
                 (_, _) => Task.FromResult<string?>(null), default, reread: (r, pad) => reader.Read(frame, r, pad));
-            results.Add((original, read.Text == name, read.Confidence, Similarity(name, read.Text),
-                PopupSearch.Choice(name, rows, out _) == 0));
+            bool selected = PopupSearch.Choice(name, rows, out _) == 0;
+            if (original != selected)
+            {
+                if (original && (size.Width == 200 || font >= 14)) clearMisses++;
+                Console.WriteLine($"Sample {results.Count} {font}px expected={original} target={name} read={read.Text} confidence={read.Confidence:F3} selected={selected}");
+            }
+            results.Add((original, read.Text == name, read.Confidence, Similarity(name, read.Text), selected));
         }
 
         using var strips = Open("omissions");
@@ -61,7 +67,9 @@ static class ThresholdStudy
             Console.WriteLine($"similarity {cutoff:F2},{similar.Count(r => r.Original)},{similar.Count(r => !r.Original)}");
         }
         Console.WriteLine($"single row,{results.Count(r => r.Selected && r.Original)},{results.Count(r => r.Selected && !r.Original)}");
-        if (results.Count != 672 || results.Any(r => r.Selected && !r.Original))
+        if (results.Count != 672 || results.Count(r => r.Original) != 240 || results.Any(r => r.Selected && !r.Original))
             throw new Exception("Unexpected sample count or incorrect single-row selection");
+        if (clearMisses > 0 || results.Count(r => r.Selected && r.Original) < 222)
+            throw new Exception($"Single-row recognition regressed. Missed {clearMisses} clear or larger originals.");
     }
 }

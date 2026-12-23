@@ -75,7 +75,7 @@ static class StoryboardTests
                 References.Unique(person, [literal, compact]) < 0, $"interpunct and exact priority for {person}");
         }
         check(References.Unique(name, ["陆沉舟", "陆沉舟-冬装", "陆沉舟_冬装", "陆沉舟冬装2",
-            "陆沉舟夏装", "陆·沉舟冬装", "陆沉舟冬…"]) < 0, "do not strip suffixes or other separators");
+            "陆沉舟夏装", "陆·沉舟冬装", "陆沉舟冬…"]) < 0, "hyphen and underscore variants tie, unrelated suffixes cannot win");
         check(References.Unique("甲·乙·丙", ["甲乙丙"]) < 0, "do not discard multiple dots");
         var row = new Candidate(plain, new(12, 25));
         check(PopupSearch.Choice(name, [row, new("", new(12, 65), true)], out _) < 0, "unknown sibling blocks dot inference");

@@ -11,6 +11,42 @@ public record Marker(Rectangle Label, Point Caret, string? ConfirmedName = null,
 
 public sealed partial class Frame
 {
+    public string? ReadMarkerName(Marker marker, Rectangle editor, Func<int?, Reading> read)
+    {
+        string? text = marker.ConfirmedName ?? MarkerResolver.Local(marker, editor, read);
+        return text != null && text.Contains('一') ? ReviewDash(InkBounds(marker.Label), editor.Width / 47.5, text) : text;
+    }
+
+    // OCR can decode a long dash as 一. Only reinterpret a single low
+    // horizontal stroke on an otherwise full-width grid. Browser text
+    // and ordinary string comparisons never use this correction.
+    internal string ReviewDash(Rectangle ink, double glyph, string text)
+    {
+        int i = text.IndexOf('一');
+        if (text.Length is < 5 or > 12 || i < 2 || i > text.Length - 3 || i != text.LastIndexOf('一') ||
+            Math.Abs(ink.Width / glyph - text.Length) > .38 || ink.Height < glyph * .8 ||
+            ink.Height > glyph * 1.25 || !text.All(c => c is >= '\u3400' and <= '\u9fff')) return text;
+
+        int left = ink.Left + (int)Math.Round(ink.Width * (i + .27) / text.Length);
+        int right = ink.Left + (int)Math.Round(ink.Width * (i + .73) / text.Length);
+        double inkSum = 0, moment = 0;
+        for (int x = left; x < right; x++)
+        {
+            int strokes = 0;
+            for (int y = 0; y < ink.Height; y++)
+            {
+                int pixel = Gray[(ink.Top + y) * Width + x];
+                if (pixel > 125) strokes++;
+                int weight = Math.Max(0, pixel - 80);
+                inkSum += weight;
+                moment += weight * (y + .5);
+            }
+            if (strokes == 0 || strokes > Math.Ceiling(glyph * .23)) return text;
+        }
+        double center = moment / inkSum / ink.Height;
+        return center is >= .54 and <= .69 ? text[..i] + "—" + text[(i + 1)..] : text;
+    }
+
     // A normalized @ shape. It has a central stem and an open bottom-right
     // counter, which distinguish it from the round heads of similar glyphs.
     private static readonly string[] AtShape =
@@ -29,7 +65,7 @@ public sealed partial class Frame
         "...######..."
     ];
 
-    private int AtErrors(int left, int top, int size)
+    private int AtErrors(int left, int top, int size, int threshold = 135)
     {
         if (!Area.Contains(new Rectangle(left, top, size, size))) return 144;
         int errors = 0;
@@ -38,7 +74,7 @@ public sealed partial class Frame
             {
                 int px = left + (2 * x + 1) * size / 24;
                 int py = top + (2 * y + 1) * size / 24;
-                if ((gray[py * width + px] > 135) != (AtShape[y][x] == '#')) errors++;
+                if ((gray[py * width + px] > threshold) != (AtShape[y][x] == '#')) errors++;
             }
         return errors;
     }
@@ -77,6 +113,11 @@ public sealed partial class Frame
                     for (int dx = -1; dx <= 1; dx++)
                     {
                         int error = AtErrors(start + dx, top + dy, size);
+                        // Small blurred @ strokes can fall below the normal
+                        // threshold. Require literal @name OCR even if the
+                        // lower threshold produces a perfect shape.
+                        if (confirm != null && font <= 14 && error > 46 && best > 46 &&
+                            AtErrors(start + dx, top + dy, size, 115) <= 33) error = 46;
                         if (error >= best) continue;
                         best = error;
                         glyph = new(start + dx, top + dy, size, size);
@@ -134,8 +175,11 @@ public sealed partial class Frame
 
 public static class MarkerResolver
 {
-    public static string Clean(string text) => text.Replace("\u200B", "").Replace("\uFEFF", "")
-        .Replace("\u2060", "").Replace("\u200E", "").Replace("\u200F", "");
+    public static string Clean(string text)
+    {
+        static bool Invisible(char c) => char.GetUnicodeCategory(c) == System.Globalization.UnicodeCategory.Format;
+        return text.Any(Invisible) ? new string(text.Where(c => !Invisible(c)).ToArray()) : text;
+    }
 
     // The visual bounds already confirm the punctuation. A text provider may
     // insert zero-width separators between the @, the label and the colon.
@@ -147,20 +191,20 @@ public static class MarkerResolver
         return hits.Length == 1 && hits[0].Offset == 0 ? hits[0].Name : null;
     }
 
-    private static bool HanOrDot(string value) =>
-        value.All(c => c == '·' || c is >= '\u3400' and <= '\u9fff');
+    private static bool HanOrSeparator(string value) =>
+        value.All(c => References.Separators.Contains(c) || c is >= '\u3400' and <= '\u9fff');
 
     public static bool Fits(Marker marker, Rectangle editor, string name)
     {
         if (string.IsNullOrWhiteSpace(name) || name.Contains('…')) return false;
-        if (!HanOrDot(name)) return true;
+        if (!HanOrSeparator(name)) return true;
         double cells = marker.Label.Width / (editor.Width / 47.5);
-        // The interpunct in outfit names can be half or full width.
-        return cells >= name.Length - .65 - .5 * name.Count(c => c == '·') && cells <= name.Length + .65;
+        // Outfit separators may be narrow or full width.
+        return cells >= name.Length - .65 - .65 * name.Count(References.Separators.Contains) && cells <= name.Length + .65;
     }
 
     internal static bool MissingCell(Marker marker, Rectangle editor, string name) =>
-        name.Length >= 2 && HanOrDot(name) &&
+        name.Length >= 2 && HanOrSeparator(name) &&
         Math.Abs(marker.Label.Width / (editor.Width / 47.5) - name.Length - 1) <= .5;
 
     public static string? Local(Marker marker, Rectangle editor, Func<int?, Reading> read)
@@ -200,13 +244,14 @@ public static class MarkerResolver
     public static async Task<Target[]> Combine(IEnumerable<Target> ranges, IEnumerable<Marker> markers,
         Func<Marker, Task<string?>> readLabel, string[] ignore, Action<int>? unreadable = null)
     {
-        var targets = ranges.ToList();
+        var targets = ranges.Select(t => t with { Name = Clean(t.Name) })
+            .Where(t => References.Valid(t.Name)).ToList();
         int index = 0;
         foreach (var marker in markers)
         {
             index++;
             if (targets.Any(marker.Near)) continue;
-            string? name = await readLabel(marker);
+            string? name = await readLabel(marker) is { } raw ? Clean(raw) : null;
             if (string.IsNullOrWhiteSpace(name) || name.Contains('…') ||
                 !References.Parse("@" + name + "：", []).Any(m => m.Name == name))
             {
@@ -215,7 +260,26 @@ public static class MarkerResolver
             }
             targets.Add(new(name, marker.Caret, marker.AtX) { BrowserText = false });
         }
-        return targets.Where(t => !ignore.Contains(t.Name, StringComparer.Ordinal))
+        var excluded = ignore.Select(Clean).ToHashSet(StringComparer.Ordinal);
+        return targets.Where(t => !excluded.Contains(t.Name))
             .OrderBy(t => t.Caret.Y).ThenBy(t => t.Caret.X).ToArray();
+    }
+
+    // Merge before filtering ignored rows. Even an excluded browser range
+    // owns its position and must not reappear as a near-name OCR reading.
+    public static Target[] MergeInline(Target[] primary, Marker[] markers, IEnumerable<Target> inline,
+        string[] ignore, int editorWidth)
+    {
+        var all = primary.ToList();
+        foreach (var item in inline)
+        {
+            var target = item with { Name = Clean(item.Name) };
+            if (!References.Valid(target.Name) || markers.Any(m => m.Near(target)) ||
+                all.Any(t => Math.Abs(t.Caret.Y - target.Caret.Y) < editorWidth / 80 &&
+                             Math.Abs(t.Caret.X - target.Caret.X) < editorWidth / 45)) continue;
+            all.Add(target);
+        }
+        var excluded = ignore.Select(Clean).ToHashSet(StringComparer.Ordinal);
+        return all.Where(t => !excluded.Contains(t.Name)).OrderBy(t => t.Caret.Y).ThenBy(t => t.Caret.X).ToArray();
     }
 }

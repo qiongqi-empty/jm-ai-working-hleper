@@ -19,6 +19,7 @@
     <None Include="../../tests/fixtures/strong.gray.gz" Link="strong.gray.gz" CopyToOutputDirectory="Always" />
     <None Include="../../tests/fixtures/xiaoman.gray.gz" Link="xiaoman.gray.gz" CopyToOutputDirectory="Always" />
     <None Include="../../tests/fixtures/dotted.gray.gz" Link="dotted.gray.gz" CopyToOutputDirectory="Always" />
+    <None Include="../../tests/fixtures/separator.gray.gz" Link="separator.gray.gz" CopyToOutputDirectory="Always" />
     <None Include="../../tests/fixtures/director.gray.gz" Link="director.gray.gz" CopyToOutputDirectory="Always" />
     <None Include="../../tests/fixtures/remaining.gray.gz" Link="remaining.gray.gz" CopyToOutputDirectory="Always" />
     <None Include="../../tests/fixtures/aunt.gray.gz" Link="aunt.gray.gz" CopyToOutputDirectory="Always" />

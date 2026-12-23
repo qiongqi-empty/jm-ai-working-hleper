@@ -19,6 +19,12 @@ if (args is ["--storyboards", var archive])
     return;
 }
 
+if (args is ["--separators", var folder])
+{
+    await SeparatorTests.Sweep(folder);
+    return;
+}
+
 if (args is ["--thresholds"])
 {
     await ThresholdStudy.Run();
@@ -94,6 +100,7 @@ Check(!Shortcuts.Valid("Ctrl+Ctrl+K") && !Shortcuts.Valid("Alt+F4") && !Shortcut
     !Shortcuts.Valid("A") && !Shortcuts.Valid("Shift+A"), "reject reserved and accidental typing shortcuts");
 var source = File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "reference.json"));
 var workflow = Workflow.Parse(source);
+await BatchTests.Run(workflow, Check);
 Check(Workflow.Parse(source.Replace("F9", "")).Hotkey == "", "import workflow without key");
 Check(Workflow.Parse(source.Replace("F9", "Alt+Shift+P")).Hotkey == "Alt+Shift+P", "import three-key workflow");
 var check = Workflow.Parse(File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "check.json")));
@@ -315,6 +322,7 @@ using (var stream = new System.IO.Compression.GZipStream(compressed, System.IO.C
 using (var reader = new LocalOcr())
 {
     await StoryboardTests.Run(reader, Check);
+    await SeparatorTests.Run(reader, Check);
     await ReviewTests.Run(reader, Check);
     await NearestTests.Run(Check);
     await RemainingTests.Run(reader, Check);
@@ -532,6 +540,7 @@ static Frame Resize(Frame f, double factor)
 sealed class FakeCanvas(params string[] names) : ICanvas
 {
     public List<string> Picked = [];
+    public Func<string, Candidate[]>? OverrideMenu;
     public List<int> Opened = [];
     public int Dismissed;
     private int generation;
@@ -545,6 +554,7 @@ sealed class FakeCanvas(params string[] names) : ICanvas
         Timeouts.Add(timeoutSeconds);
         if (item.Caret.Y != generation) throw new Exception("stale point");
         Opened.Add(item.Caret.X);
+        if (OverrideMenu != null) return Task.FromResult(new MenuResult(OverrideMenu(item.Name)));
         if (item.Name == "超时") obscured = true;
         if (item.Name == "超时") return Task.FromResult(new MenuResult([], "未检测到素材弹窗"));
         if (item.Name == "林小姚")
@@ -555,6 +565,7 @@ sealed class FakeCanvas(params string[] names) : ICanvas
             "重名" => ["重名", "重名"],
             "缺失" => ["缺失-后缀"],
             "陆沉舟·冬装" => ["陆沉舟冬装"],
+            "许清禾·冬装" => ["许清禾-冬装"],
             _ => [item.Name + "-后缀", item.Name]
         };
         return Task.FromResult(new MenuResult(options.Select((name, i) => new Candidate(name, new(i, 0))).ToArray()));

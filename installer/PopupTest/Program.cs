@@ -141,6 +141,12 @@ internal sealed class TestMenu : Form
             new Point(185, 137), "陆沉舟·冬装", 1, 0, new Rectangle(100, 67, 108, 27), 855,
             firstReading: new Reading("陆沉舟冬装", .99));
 
+        var separator = Fixture("separator.gray.gz", 300 * 110);
+        for (int y = 0; y < 110; y++)
+            Array.Copy(separator, y * 300, single.Gray, (5 + y) * 370 + 35, 300);
+        window.Verify(ocr, new Frame(370, 160, new byte[370 * 160]), window.Render(single),
+            new Point(185, 137), "许清禾·冬装", 1, 0, new Rectangle(100, 67, 108, 27), 855);
+
         var band = Fixture("remaining.gray.gz", 70 * 256 * 40);
         var editor = new Frame(855, 100, new byte[855 * 100]);
         for (int y = 0; y < 40; y++)

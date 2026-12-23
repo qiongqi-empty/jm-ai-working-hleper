@@ -177,6 +177,7 @@ def director_menu(label):
     draw.text((65, 75), label, font=face, fill=245, anchor='lm')
     return menu.tobytes()
 
+Path(__file__).with_name('separator.gray.gz').write_bytes(gzip.compress(director_menu('许清禾-冬装'), mtime=0))
 Path(__file__).with_name('dotted.gray.gz').write_bytes(gzip.compress(director_menu('陆沉舟·冬装'), mtime=0))
 Path(__file__).with_name('director.gray.gz').write_bytes(gzip.compress(director_menu('罗主任'), mtime=0))
 others = b''.join(director_menu(label) for label in ('罗主住', '罗任', '罗主任-冬装', '罗主任2', ''))

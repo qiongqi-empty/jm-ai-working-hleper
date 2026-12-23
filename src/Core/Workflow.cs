@@ -19,13 +19,17 @@ public record Workflow(int Version, string Id, string Name, string Description,
         RespectRequiredConstructorParameters = true,
         WriteIndented = true,
         Encoder = JavaScriptEncoder.Create(UnicodeRanges.All),
-        MaxDepth = 32
+        // Persisted settings wrap a definition inside an array and an Entry.
+        // Allow one more level for the writer to visit leaf properties.
+        MaxDepth = 35
     };
+
+    private static readonly JsonSerializerOptions ImportJson = new(Json) { MaxDepth = 32 };
 
     public static Workflow Parse(string input)
     {
         if (input.Length > 65536) throw new InvalidDataException("工作流文件过大。");
-        var w = JsonSerializer.Deserialize<Workflow>(input, Json) ?? throw new InvalidDataException("空工作流。");
+        var w = JsonSerializer.Deserialize<Workflow>(input, ImportJson) ?? throw new InvalidDataException("空工作流。");
         ValidateDefinition(w);
         return w;
     }
@@ -35,7 +39,7 @@ public record Workflow(int Version, string Id, string Name, string Description,
         if (w.Version != 1 || !Regex.IsMatch(w.Id, @"\A[a-z][a-z0-9.-]{0,59}\z") ||
             string.IsNullOrWhiteSpace(w.Name) || w.Name.Length > 40 || w.Description.Length > 150 ||
             !Shortcuts.Valid(w.Hotkey) || w.Trigger is not ("hotkey" or "enter") ||
-            !w.Flows.ContainsKey("main") || w.Flows.Count > 32 || w.Ignore.Any(string.IsNullOrWhiteSpace))
+            !w.Flows.ContainsKey("main") || w.Flows.Count > 32 || w.Ignore.Any(n => string.IsNullOrWhiteSpace(n) || string.IsNullOrWhiteSpace(MarkerResolver.Clean(n))))
             throw new InvalidDataException("工作流版本、名称、触发方式、快捷键或入口无效。");
 
         var path = new HashSet<string>();
@@ -82,7 +86,9 @@ public static class References
             // Inline Markdown such as `@` followed by a heading and a colon
             // documents the symbol; the heading is not a material name.
             if (match.Index > 0 && text[match.Index - 1] == '`' && name[0] == '`') continue;
-            if (name == name.Trim() && !ignore.Contains(name, StringComparer.Ordinal))
+            // Keep the raw length for TextPattern.FindText and OCR word offsets.
+            var clean = MarkerResolver.Clean(name);
+            if (Valid(clean) && !ignore.Any(n => MarkerResolver.Clean(n) == clean))
                 yield return (name, match.Index);
         }
     }
@@ -95,26 +101,59 @@ public static class References
         text.EndsWith('…') || text.EndsWith("...", StringComparison.Ordinal)
             ? text.TrimEnd('…', '.') : null;
 
-    // A middle dot can disappear from either OCR crop. Ignore at most
-    // one internal dot. Other separators, numbers and outfit names still matter.
-    private static bool MissingDot(string longer, string shorter)
+    // Only a single internal divider may be missing or misread. Never
+    // strip punctuation globally: that would also merge moved dividers,
+    // duplicate separators, numeric ranges and clipped names.
+    internal const string Separators = "·•‧∙⋅・.．。,，-‐‑‒–—―−－﹣_＿";
+    public const int SeparatorMatch = 3;
+    public static bool SeparatorVariant(string a, string b)
     {
-        if (longer.Length != shorter.Length + 1) return false;
-        int dot = longer.IndexOf('·');
-        return dot > 0 && dot < longer.Length - 1 && !shorter.Contains('·') &&
-            char.IsLetterOrDigit(longer[dot - 1]) && char.IsLetterOrDigit(longer[dot + 1]) &&
-            longer.AsSpan(0, dot).SequenceEqual(shorter.AsSpan(0, dot)) &&
-            longer.AsSpan(dot + 1).SequenceEqual(shorter.AsSpan(dot));
+        if (Math.Abs(a.Length - b.Length) > 1 || a == b ||
+            VisiblePrefix(a) != null || VisiblePrefix(b) != null) return false;
+        if (a.Length < b.Length) (a, b) = (b, a);
+        int i = 0;
+        while (i < b.Length && a[i] == b[i]) i++;
+        if (i == 0 || i >= a.Length - 1 || !Separators.Contains(a[i])) return false;
+        bool replaced = a.Length == b.Length;
+        if (replaced && !Separators.Contains(b[i])) return false;
+        // Retain the previous middle-dot omission rule for alphanumeric labels.
+        bool valid = !replaced && a[i] == '·'
+            ? char.IsLetterOrDigit(a[i - 1]) && char.IsLetterOrDigit(a[i + 1]) && !b.Contains('·')
+            : char.IsLetter(a[i - 1]) && char.IsLetter(a[i + 1]);
+        return valid && a.AsSpan(i + 1).SequenceEqual(b.AsSpan(replaced ? i + 1 : i));
     }
 
-    public const int DotMatch = 3;
+    internal static bool Valid(string name) => name.Length > 0 && name.Trim() == name &&
+        MarkerResolver.Clean(name) == name;
+
+    // Only for ambiguity checks. A clipped sibling can also have its
+    // divider misread. Never use a stripped prefix to authorize a click.
+    internal static bool SharesPrefix(string name, string prefix)
+    {
+        if (name.StartsWith(prefix, StringComparison.Ordinal)) return true;
+        static string WithoutDividers(string value) => new(value.Where(c => !Separators.Contains(c)).ToArray());
+        return WithoutDividers(name).StartsWith(WithoutDividers(prefix), StringComparison.Ordinal);
+    }
+
+    // A hidden qualifier cannot justify a click, but it can still veto one.
+    internal static bool CouldReferTo(string name, string candidate)
+    {
+        if (Rank(name, candidate) > 0) return true;
+        if (VisiblePrefix(candidate) is not { Length: > 0 } prefix) return false;
+        if (SharesPrefix(name, prefix)) return true;
+        return prefix.StartsWith(name, StringComparison.Ordinal) && prefix.Length > name.Length &&
+            Separators.Contains(prefix[name.Length]) &&
+            "智能超清4K".StartsWith(prefix[(name.Length + 1)..].Replace(" ", ""), StringComparison.OrdinalIgnoreCase);
+    }
+
     public static int Rank(string name, string candidate)
     {
+        if (!Valid(name) || !Valid(candidate)) return 0;
         if (candidate == name) return 4;
-        if ((MissingDot(name, candidate) || MissingDot(candidate, name)) &&
-            VisiblePrefix(candidate) == null && VisiblePrefix(name) == null) return DotMatch;
-        if (candidate.StartsWith(name + "_智能", StringComparison.Ordinal) &&
-            Regex.IsMatch(candidate[name.Length..], @"\A_智能超清 *4[kK]\z")) return 2;
+        if (SeparatorVariant(name, candidate)) return SeparatorMatch;
+        if (candidate.Length > name.Length && candidate.StartsWith(name, StringComparison.Ordinal) &&
+            Separators.Contains(candidate[name.Length]) &&
+            Regex.IsMatch(candidate[(name.Length + 1)..], @"\A智能超清 *4[kK]\z")) return 2;
 
         string? visible = VisiblePrefix(candidate);
         if (visible == null) return 0;
@@ -125,7 +164,7 @@ public static class References
             Regex.IsMatch(visible[name.Length..], @"\A_智能(?:超(?:清(?: *4)?)?)?\z")) return 1;
 
         if (DisplayUnits(name) < 18) return 0;
-        int split = name.LastIndexOfAny(['_', '-', '－', '—', '·', '（', '(', '/', ' ']);
+        int split = name.AsSpan().LastIndexOfAny(Separators + "（(/ ");
         if (visible == name + "_" || visible == name + "_智") return split < 0 ? 1 : 0;
 
         // A clipped original must be a strict prefix. If its entire name

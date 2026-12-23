@@ -23,13 +23,24 @@ public interface ICanvas
 public sealed class Runner(Workflow workflow, ICanvas canvas, Action<string> progress, CancellationToken token, Observation? expected = null,
     int popupTimeoutSeconds = PopupSearch.DefaultTimeoutSeconds)
 {
-    public bool AllReplaced => targets.Length > 0 && targets.Length == successes && scanIssue == null;
+    public bool AllReplaced => successes > 0 && skipped == 0 && pending is { Count: 0 } && scanIssue == null;
+    private readonly string[] ignored = workflow.Ignore.Select(MarkerResolver.Clean).ToArray();
+    private List<string>? pending;
+    private int unreadableAtScan;
+    private int Processed => successes + skipped;
+
+    // Keep the scan baseline through cancellation. A single transient OCR
+    // dropout must not rearm a failed item, only a confirmed replacement can.
+    public Observation? Remaining(nint window, string url) =>
+        pending == null ? null : new(window, url, pending.ToArray(), unreadableAtScan);
+
     private int budget = 1500;
     private Target[] targets = [];
     private Target? current;
     private Candidate[] menu = [];
     private int successes, skipped, occurrence, freshCount;
-    private bool selected;
+    private bool trackSeparator;
+    private bool selected, batchProcessed;
     private int unreadableBefore;
     private string? scanIssue, lastIssue;
 
@@ -44,11 +55,25 @@ public sealed class Runner(Workflow workflow, ICanvas canvas, Action<string> pro
         try { await Execute(workflow.Flows["main"]); }
         catch (InvalidOperationException ex) when (current != null)
         {
-            throw new InvalidOperationException($"已引用 {successes}/{targets.Length} 项，在「{current.Name}」停止。{ex.Message}", ex);
+            throw new InvalidOperationException($"已引用 {successes} 项，跳过 {skipped} 项，在「{current.Name}」停止。{ex.Message}", ex);
         }
-        if (targets.Length == 0) return scanIssue ?? "已找到提示词面板，当前可见区域没有待处理的 @名称：。请确认使用中文冒号并露出完整行。";
-        string summary = $"识别 {targets.Length} 项，已引用 {successes} 项，跳过 {skipped} 项。";
+        if (Processed == 0 && targets.Length == 0) return scanIssue ?? "已找到提示词面板，当前可见区域没有待处理的 @名称：。请确认使用中文冒号并露出完整行。";
+        string summary = $"识别 {(Processed == 0 ? targets.Length : Processed)} 项，已引用 {successes} 项，跳过 {skipped} 项。";
+        if (Processed > 0 && pending is { Count: > 0 } && !batchProcessed)
+            summary += $"末次扫描仍有 {pending.Count} 个待引用标记。";
         return summary + scanIssue + (lastIssue == null ? "" : lastIssue + "。");
+    }
+
+    private async Task<Target[]> Locate(Target item)
+    {
+        var scan = await canvas.Scan(workflow.Ignore);
+        var matches = scan.Where(t => t.Name == item.Name).ToArray();
+        if (matches.Length != 0 || !trackSeparator) return matches;
+        // Rerendering after a previous click can change how a tiny mark
+        // reads. Do not switch targets if the browser confirms a change.
+        var alternatives = scan.Where(t => References.SeparatorVariant(item.Name, t.Name)).ToArray();
+        if (alternatives.Length != 1 || alternatives[0].BrowserText) return [];
+        return [alternatives[0] with { Name = item.Name }];
     }
 
     private async Task Execute(Step[] steps)
@@ -74,9 +99,13 @@ public sealed class Runner(Workflow workflow, ICanvas canvas, Action<string> pro
                     break;
                 case "scan" when current == null:
                     targets = await canvas.Scan(workflow.Ignore);
-                    if (expected != null && (canvas.Unreadable.Count != expected.Unreadable ||
+                    if (pending == null && expected != null && (canvas.Unreadable.Count != expected.Unreadable ||
                         !targets.Select(t => t.Name).SequenceEqual(expected.Names)))
                         throw new OperationCanceledException();
+                    pending = targets.Select(t => t.Name).ToList();
+                    unreadableAtScan = canvas.Unreadable.Count;
+                    scanIssue = null;
+                    selected = batchProcessed = false;
                     progress($"本次扫描识别到 {targets.Length} 个待引用标记。");
                     if (canvas.Unreadable.Count > 0)
                     {
@@ -90,6 +119,7 @@ public sealed class Runner(Workflow workflow, ICanvas canvas, Action<string> pro
                     progress($"发现 {targets.Length} 个待引用标记。");
                     break;
                 case "each" when current == null:
+                    batchProcessed = true;
                     // Process from the end. Inserting a chip can reflow all later text.
                     for (int i = targets.Length - 1; i >= 0; i--)
                     {
@@ -104,11 +134,13 @@ public sealed class Runner(Workflow workflow, ICanvas canvas, Action<string> pro
                     }
                     break;
                 case "open" when current != null && !selected && menu.Length == 0:
-                    var fresh = (await canvas.Scan(workflow.Ignore)).Where(t => t.Name == current.Name).ToArray();
+                    trackSeparator = targets.Count(t => t.Name == current.Name ||
+                        References.SeparatorVariant(current.Name, t.Name)) == 1;
+                    var fresh = await Locate(current);
                     if (fresh.Length <= occurrence)
                     {
                         await Task.Delay(180, token);
-                        fresh = (await canvas.Scan(workflow.Ignore)).Where(t => t.Name == current.Name).ToArray();
+                        fresh = await Locate(current);
                     }
                     if (fresh.Length <= occurrence)
                     {
@@ -140,19 +172,32 @@ public sealed class Runner(Workflow workflow, ICanvas canvas, Action<string> pro
                     }
                     else
                     {
-                        int rank = References.Rank(current.Name, menu[index].Name);
-                        if (rank is 1 or References.DotMatch && targets.Any(t => t.Name != current.Name &&
-                            References.Rank(t.Name, menu[index].Name) > 0))
+                        var candidate = menu[index];
+                        if (ignored.Any(n => References.CouldReferTo(n, candidate.Name) ||
+                            (candidate.VisualReading is { } raw && References.CouldReferTo(n, raw))))
                         {
-                            Skip(rank == References.DotMatch ? "忽略间隔号后与本批其他名称冲突" :
-                                "省略名称与本批多个素材相符，无法确认完整名称");
+                            Skip("候选名称或复核前的读数与忽略名单冲突");
+                            await canvas.Dismiss();
+                            menu = [];
+                            break;
+                        }
+                        int rank = References.Rank(current.Name, candidate.Name);
+                        if (rank is 1 or 2 or References.SeparatorMatch && targets.Any(t => t.Name != current.Name &&
+                            References.CouldReferTo(t.Name, candidate.Name)))
+                        {
+                            Skip(rank switch
+                            {
+                                References.SeparatorMatch => "分隔符复核后与本批其他名称冲突",
+                                2 => "4K 候选与本批其他素材名称相符",
+                                _ => "省略名称与本批多个素材相符，无法确认完整名称"
+                            });
                             await canvas.Dismiss();
                             menu = [];
                             break;
                         }
                         if (menu[index].VisualReading is { } original)
                         {
-                            if (targets.Any(t => t.Name != current.Name && References.Rank(t.Name, original) >= References.DotMatch))
+                            if (targets.Any(t => t.Name != current.Name && References.Rank(t.Name, original) >= References.SeparatorMatch))
                             {
                                 Skip("候选初读与本批其他名称相符，无法排除近名素材");
                                 await canvas.Dismiss();
@@ -165,8 +210,8 @@ public sealed class Runner(Workflow workflow, ICanvas canvas, Action<string> pro
                                     : $"第 {index + 1} 行「{original}」为唯一近名项，备选字吻合「{current.Name}」，请复核引用。");
                             else progress($"第 {index + 1} 行读作「{original}」，经本机复核匹配「{current.Name}」。");
                         }
-                        if (rank == References.DotMatch)
-                            progress($"第 {index + 1} 行「{menu[index].Name}」与「{current.Name}」仅相差一个间隔号，已确认唯一匹配。");
+                        if (rank == References.SeparatorMatch)
+                            progress($"第 {index + 1} 行「{menu[index].Name}」与「{current.Name}」仅分隔符不同（如间隔号或连字符），已确认唯一匹配。");
                         if (rank == 1) progress($"仅有一个可见前缀匹配「{menu[index].Name}」，隐藏部分无法核实，请复核引用。");
                         if (!await canvas.Choose(menu[index]))
                         {
@@ -183,7 +228,9 @@ public sealed class Runner(Workflow workflow, ICanvas canvas, Action<string> pro
                             if (attempt > 0) await Task.Delay(250, token);
                             var remaining = await canvas.Scan(workflow.Ignore);
                             if (canvas.Unreadable.Count > unreadableBefore ||
-                                remaining.Count(t => t.Name == current.Name) != freshCount - 1) continue;
+                                remaining.Count(t => t.Name == current.Name ||
+                                    (trackSeparator && References.SeparatorVariant(current.Name, t.Name))) != freshCount - 1) continue;
+                            pending!.Remove(current.Name);
                             successes++;
                             selected = true;
                             break;

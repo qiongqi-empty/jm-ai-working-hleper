@@ -15,7 +15,7 @@ internal static class CharacterReview
 
     private static bool Layout(string target, string observed, Rectangle ink, double glyph, out int split)
     {
-        split = target.IndexOfAny(['·', '-', '_']);
+        split = target.AsSpan().IndexOfAny(References.Separators);
         if (target.Length is < 2 or > 12 || observed.Length != target.Length || glyph < 9 ||
             ink.Height < glyph * .70 || ink.Height > glyph * 1.30) return false;
         double cells = ink.Width / glyph;
