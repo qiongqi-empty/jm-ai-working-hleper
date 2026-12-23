@@ -109,10 +109,21 @@ public sealed partial class Frame
                     var crop = Rectangle.FromLTRB(start, top, label.Right, y);
                     var read = confirm!(crop);
                     string text = MarkerResolver.Clean(read.Text);
-                    if (read.Confidence < .90 || !text.StartsWith('@') ||
-                        !MarkerResolver.Fits(marker, editor, text[1..]) ||
-                        MarkerResolver.FromLine(text + "：") != text[1..]) break;
-                    marker = marker with { ConfirmedName = text[1..], AtX = start };
+                    if (!text.StartsWith('@') || MarkerResolver.FromLine(text + "：") != text[1..]) break;
+                    if (read.Confidence < .90)
+                    {
+                        // A short crop can be uncertain. Include the colon and
+                        // adjacent context, requiring the same literal @name.
+                        if (read.Confidence < .82 || text.Length != 3) break;
+                        var wider = Rectangle.FromLTRB(start, top, Math.Min(editor.Right, label.Right + 3 * font), y);
+                        var retry = confirm(wider);
+                        if (retry.Confidence < .90 || MarkerResolver.FromLine(retry.Text) != text[1..]) break;
+                    }
+                    if (MarkerResolver.Fits(marker, editor, text[1..]))
+                        marker = marker with { ConfirmedName = text[1..], AtX = start };
+                    else if (MarkerResolver.MissingCell(marker, editor, text[1..]))
+                        marker = marker with { AtX = start }; // Name-only OCR must resolve the missing cell.
+                    else break;
                 }
                 yield return marker;
                 break;
@@ -136,10 +147,21 @@ public static class MarkerResolver
         return hits.Length == 1 && hits[0].Offset == 0 ? hits[0].Name : null;
     }
 
-    public static bool Fits(Marker marker, Rectangle editor, string name) =>
-        !string.IsNullOrWhiteSpace(name) && !name.Contains('…') &&
-        (!name.All(c => c is >= '\u3400' and <= '\u9fff') ||
-         Math.Abs(marker.Label.Width / (editor.Width / 47.5) - name.Length) <= .65);
+    private static bool HanOrDot(string value) =>
+        value.All(c => c == '·' || c is >= '\u3400' and <= '\u9fff');
+
+    public static bool Fits(Marker marker, Rectangle editor, string name)
+    {
+        if (string.IsNullOrWhiteSpace(name) || name.Contains('…')) return false;
+        if (!HanOrDot(name)) return true;
+        double cells = marker.Label.Width / (editor.Width / 47.5);
+        // The interpunct in outfit names can be half or full width.
+        return cells >= name.Length - .65 - .5 * name.Count(c => c == '·') && cells <= name.Length + .65;
+    }
+
+    internal static bool MissingCell(Marker marker, Rectangle editor, string name) =>
+        name.Length >= 2 && HanOrDot(name) &&
+        Math.Abs(marker.Label.Width / (editor.Width / 47.5) - name.Length - 1) <= .5;
 
     public static string? Local(Marker marker, Rectangle editor, Func<int?, Reading> read)
     {
@@ -149,13 +171,28 @@ public static class MarkerResolver
         var result = new[] { first, second }.Where(r => r.Confidence >= (r.Text.Length <= 2 ? .94 : .85) && Fits(marker, editor, r.Text))
             .OrderByDescending(r => r.Confidence).FirstOrDefault()?.Text;
         if (result != null) return result;
+        if (first.Text.Length == 2 && first.Text.All(c => c is >= '\u3400' and <= '\u9fff') &&
+            first.Confidence >= .84 && Fits(marker, editor, first.Text) &&
+            (second.Text == first.Text || !Fits(marker, editor, second.Text)))
+        {
+            var wider = read(Math.Max(5, (int)Math.Round(marker.Label.Height * .28)));
+            if (wider.Confidence >= .84 && wider.Text == first.Text) return first.Text;
+        }
         // A high token score does not account for a character omitted by
         // both crops. Retry only if the measured label has an extra cell.
         double font = editor.Width / 47.5;
         int cells = (int)Math.Round(marker.Label.Width / font);
         if (cells is < 3 or > 12 || (first.Text.Length != cells - 1 && second.Text.Length != cells - 1)) return null;
         var third = read((int)Math.Round(font * .36));
-        if (third.Confidence < .85 || third.Text.Length != cells || !Fits(marker, editor, third.Text)) return null;
+        if (third.Confidence < .80 || third.Text.Length != cells || !Fits(marker, editor, third.Text)) return null;
+        if (third.Confidence < .85)
+        {
+            // For a weak restored glyph, require three full transcriptions
+            // with different margins, in addition to the measured cell count.
+            if (second.Confidence < .80 || second.Text != third.Text) return null;
+            var last = read((int)Math.Round(font * .36) + 1);
+            if (last.Confidence < .82 || last.Text != third.Text) return null;
+        }
         return PromptGlyphs.MissingIndex(third.Text, first.Text) >= 0 ||
             PromptGlyphs.MissingIndex(third.Text, second.Text) >= 0 ? third.Text : null;
     }

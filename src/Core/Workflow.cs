@@ -79,6 +79,9 @@ public static class References
         foreach (Match match in Regex.Matches(text, @"@([^@：:\r\n\uFFFC]{1,80})："))
         {
             string name = match.Groups[1].Value;
+            // Inline Markdown such as `@` followed by a heading and a colon
+            // documents the symbol; the heading is not a material name.
+            if (match.Index > 0 && text[match.Index - 1] == '`' && name[0] == '`') continue;
             if (name == name.Trim() && !ignore.Contains(name, StringComparer.Ordinal))
                 yield return (name, match.Index);
         }
@@ -92,11 +95,24 @@ public static class References
         text.EndsWith('…') || text.EndsWith("...", StringComparison.Ordinal)
             ? text.TrimEnd('…', '.') : null;
 
-    // Only the declared export suffix is an alias. The root and every
-    // character of an outfit descriptor are part of the asset's identity.
+    // A middle dot can disappear from either OCR crop. Ignore at most
+    // one internal dot. Other separators, numbers and outfit names still matter.
+    private static bool MissingDot(string longer, string shorter)
+    {
+        if (longer.Length != shorter.Length + 1) return false;
+        int dot = longer.IndexOf('·');
+        return dot > 0 && dot < longer.Length - 1 && !shorter.Contains('·') &&
+            char.IsLetterOrDigit(longer[dot - 1]) && char.IsLetterOrDigit(longer[dot + 1]) &&
+            longer.AsSpan(0, dot).SequenceEqual(shorter.AsSpan(0, dot)) &&
+            longer.AsSpan(dot + 1).SequenceEqual(shorter.AsSpan(dot));
+    }
+
+    public const int DotMatch = 3;
     public static int Rank(string name, string candidate)
     {
-        if (candidate == name) return 3;
+        if (candidate == name) return 4;
+        if ((MissingDot(name, candidate) || MissingDot(candidate, name)) &&
+            VisiblePrefix(candidate) == null && VisiblePrefix(name) == null) return DotMatch;
         if (candidate.StartsWith(name + "_智能", StringComparison.Ordinal) &&
             Regex.IsMatch(candidate[name.Length..], @"\A_智能超清 *4[kK]\z")) return 2;
 

@@ -138,16 +138,19 @@ public sealed class Runner(Workflow workflow, ICanvas canvas, Action<string> pro
                     else
                     {
                         int rank = References.Rank(current.Name, menu[index].Name);
-                        if (rank == 1 && targets.Any(t => t.Name != current.Name &&
+                        if (rank is 1 or References.DotMatch && targets.Any(t => t.Name != current.Name &&
                             References.Rank(t.Name, menu[index].Name) > 0))
                         {
-                            Skip("省略名称与本批多个素材相符，无法确认完整名称");
+                            Skip(rank == References.DotMatch ? "忽略间隔号后与本批其他名称冲突" :
+                                "省略名称与本批多个素材相符，无法确认完整名称");
                             await canvas.Dismiss();
                             menu = [];
                             break;
                         }
                         if (menu[index].VisualReading is { } original)
                             progress($"第 {index + 1} 行读作「{original}」，经本机复核匹配「{current.Name}」。");
+                        if (rank == References.DotMatch)
+                            progress($"第 {index + 1} 行「{menu[index].Name}」与「{current.Name}」仅相差一个间隔号，已确认唯一匹配。");
                         if (rank == 1) progress($"仅有一个可见前缀匹配「{menu[index].Name}」，隐藏部分无法核实，请复核引用。");
                         if (!await canvas.Choose(menu[index]))
                         {

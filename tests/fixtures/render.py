@@ -121,7 +121,7 @@ def two_rows(name, variant, weight='Regular', highlighted=0, size=18):
         draw.text((65, y), text, font=face, fill=245, anchor='lm')
     return image.tobytes()
 
-for file, name in [('strong', '大壮'), ('aunt', '老孙家婶子')]:
+for file, name in [('strong', '大壮'), ('aunt', '老孙家婶子'), ('fisherHover', '抱娃的渔民媳妇')]:
     Path(__file__).with_name(file + '.gray.gz').write_bytes(
         gzip.compress(two_rows(name, name + '-冬装'), mtime=0))
 
@@ -177,6 +177,7 @@ def director_menu(label):
     draw.text((65, 75), label, font=face, fill=245, anchor='lm')
     return menu.tobytes()
 
+Path(__file__).with_name('dotted.gray.gz').write_bytes(gzip.compress(director_menu('陆沉舟·冬装'), mtime=0))
 Path(__file__).with_name('director.gray.gz').write_bytes(gzip.compress(director_menu('罗主任'), mtime=0))
 others = b''.join(director_menu(label) for label in ('罗主住', '罗任', '罗主任-冬装', '罗主任2', ''))
 face = ImageFont.truetype('/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc', 18, index=2)
@@ -184,3 +185,34 @@ prompt = Image.new('L', (855, 60), 30)
 for x, text in [(10, '@'), (28, '罗主任'), (82, '：锁定人物')]:
     ImageDraw.Draw(prompt).text((x, 30), text, font=face, fill=245, anchor='lm')
 Path(__file__).with_name('directorChecks.gray.gz').write_bytes(gzip.compress(others + prompt.tobytes(), mtime=0))
+
+# At 12 px the real model can read 媳 as 娘 on the highlighted original
+# while reading the same character correctly in the longer outfit label.
+def fisher_pairs(size):
+    tiles = bytearray()
+    for weight in ('Regular', 'Bold'):
+        face = ImageFont.truetype(f'/usr/share/fonts/opentype/noto/NotoSansCJK-{weight}.ttc', size, index=2)
+        for scale in (1, .88, .72):
+            for blur in (0, .4, .65, .8):
+                for label, fill in [(fisher, 55), (fisher + '-冬装', 38), ('抱娃的渔民娘妇', 55)]:
+                    tile = Image.new('L', (238, 40), fill)
+                    ImageDraw.Draw(tile).text((5, 19), label, font=face, fill=245, anchor='lm')
+                    scaled = tile.resize((round(238*scale), round(40*scale))).resize(tile.size)
+                    tiles.extend(scaled.filter(ImageFilter.GaussianBlur(blur)).tobytes())
+    return tiles
+
+Path(__file__).with_name('fisherPairs.gray.gz').write_bytes(gzip.compress(fisher_pairs(12), mtime=0))
+
+# Minimal fabricated prompt lines and candidates. No original script text.
+story = bytearray()
+for size, name in [(14, '跟班甲'), (14, '大婶'), (18, '大婶'),
+                   (17, '白沙湾村口晒谷场与村部'), (12, '老孙家婶子·冬装'), (18, '陆沉舟·冬装')]:
+    face = ImageFont.truetype('/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc', size, index=2)
+    tile = Image.new('L', (round(47.5*size), 120), 30)
+    draw = ImageDraw.Draw(tile)
+    draw.rectangle((0, 60, tile.width-1, 119), 55)
+    draw.text((10, 28), '@', font=face, fill=245, anchor='lm')
+    draw.text((10+size, 28), name + '：锁定人物', font=face, fill=245, anchor='lm')
+    draw.text((10, 88), name, font=face, fill=245, anchor='lm')
+    story.extend(tile.tobytes())
+Path(__file__).with_name('storyRows.gray.gz').write_bytes(gzip.compress(story, mtime=0))

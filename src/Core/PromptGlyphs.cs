@@ -18,7 +18,7 @@ public sealed class PromptGlyphs
     public static PromptGlyphs? Capture(Frame frame, Rectangle editor, Target item)
     {
         int length = item.Name.Length;
-        if (length is < 3 or > 12 || !Han(item.Name) || !editor.Contains(item.Caret)) return null;
+        if (length is < 2 or > 12 || !Han(item.Name) || !editor.Contains(item.Caret)) return null;
         double font = editor.Width / 47.5;
         var marker = frame.LeadingMarkers(editor).FirstOrDefault(m => m.Near(item));
         var area = marker?.Label;
@@ -35,7 +35,13 @@ public sealed class PromptGlyphs
         var crop = area.Value;
         int left = item.Caret.X + 1 - (int)Math.Round(font * length);
         if (marker != null && left > crop.Left && left - crop.Left <= font * .30)
+        {
+            // The colon can lie a pixel or two inside its cell. Do not cut
+            // into the first character when the estimated edge touches ink.
+            if (!frame.HasInk(new(crop.Left, crop.Top, 1, crop.Height), 1))
+                while (left > crop.Left && frame.HasInk(new(left - 1, crop.Top, 1, crop.Height), 1)) left--;
             crop = Rectangle.FromLTRB(left, crop.Top, crop.Right, crop.Bottom);
+        }
         var ink = frame.InkBounds(crop);
         // The editor's background is about 8 levels darker than the menu.
         // A blurred outer stroke may fall just under the normal threshold.
@@ -140,14 +146,18 @@ public sealed class PromptGlyphs
         item.BrowserText && item.Name.Length >= 6 && Han(model) &&
         model.Length >= item.Name.Length - 1 && model.Length <= item.Name.Length;
 
+    internal static bool OneSubstitution(string name, string text) =>
+        text.Length == name.Length && Han(text) &&
+        name.Zip(text).Count(pair => pair.First != pair.Second) == 1;
+
     private bool CanReconcile(string text, bool browserTitle)
     {
-        if ((browserTitle && item.BrowserText) || !Han(text)) return false;
+        if (browserTitle && item.BrowserText) return false;
         string name = item.Name;
-        if (text.Length == name.Length) return name.Zip(text).Count(pair => pair.First != pair.Second) == 1;
+        if (text.Length == name.Length) return OneSubstitution(name, text);
         // The row OCR can drop one glyph. The measured width and the
         // image of every character must still match the original.
-        return !browserTitle && name.Length >= 4 && MissingIndex(name, text) >= 0;
+        return !browserTitle && name.Length >= 4 && Han(text) && MissingIndex(name, text) >= 0;
     }
 
     internal static int MissingIndex(string name, string text)
@@ -161,7 +171,7 @@ public sealed class PromptGlyphs
     internal (string Name, string? VisualReading) Verify(Frame frame, Rectangle ink, string target,
         string text, string model, bool browserTitle, bool lowConfidence)
     {
-        if (browserTitle && item.BrowserText) return (text, null);
+        if (target.Length == 2 || (browserTitle && item.BrowserText)) return (text, null);
         string original = text.Length == 0 ? model : text;
         // The alternative Windows reader can make additional mistakes.
         // Keep the closer transcription only for a full, unqualified row.

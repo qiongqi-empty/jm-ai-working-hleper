@@ -105,7 +105,71 @@ static class HoverTests
             check(failed.Reason?.Contains("第 4 字「婶」") == true, "timeout identifies an omitted character");
         }
         check(correct == total && refused == 36, "252 positioned menus recognized and 36 indistinguishable boundaries rejected");
+        await Fisher(reader, check);
+        await NoisyPairs(reader, check);
         await Omissions(reader, check);
+    }
+
+    static async Task Fisher(LocalOcr reader, Action<bool, string> check)
+    {
+        const string target = "抱娃的渔民媳妇", misread = "抱娃的渔民娘妇", winter = target + "-冬装";
+        var (before, after, anchor, _, editor) = Scene(Tile("fisherHover"), "focus", 1.25, 0, true);
+        var popup = after.OpenedMenu(anchor, before, editor, out _)!;
+        check(popup.Rows.Length == 2, "125% highlighted fisher menu located");
+        var first = popup.Rows[0];
+        int Pick(Candidate[] rows) => PopupSearch.Choice(target, rows, out _);
+        Task<Candidate[]> Read(string original = misread, string outfit = winter, string? full = null) =>
+            PopupReader.Read(after, popup, target, r => new Reading(r == first ? original : outfit, .999),
+                (_, _) => Task.FromResult<string?>(null), default, (r, _) => r == first ? full : null);
+        var actual = await PopupReader.Read(after, popup, target, r => reader.Read(after, r),
+            (_, _) => Task.FromResult<string?>(null), default, reread: (r, pad) => reader.Read(after, r, pad));
+        check(Pick(actual) == 0, "model reads 125% fisher menu without the prompt crop");
+        var recovered = await Read();
+        check(Pick(recovered) == 0 && recovered[0].VisualReading == misread && first.Contains(recovered[0].Center)
+            && recovered[1].Name == winter, "v0.2.6 sixth character 娘 vs 媳 verified against full winter prefix");
+        check(Pick(await Read(outfit: target + "冬装")) == 0, "missing separator on corroborating row");
+        check(Pick(await Read(full: misread)) < 0, "conflicting browser name vetoes corrected row");
+        check(Pick(await Read(outfit: target + "-冬…")) < 0 && Pick(await Read(outfit: misread + "-冬装")) < 0,
+            "truncated and differently named outfits cannot corroborate");
+        check(Pick(await Read(original: "抱娃的渔民娘子")) < 0, "multiple different characters are not inferred");
+        check(Pick([.. recovered, recovered[0]]) < 0, "two verified originals are ambiguous");
+        long now = 0;
+        var confirmed = await PopupSearch.Wait(target, () => Task.FromResult<Candidate[]?>(recovered), default,
+            () => now, (ms, _) => { now += ms; return Task.CompletedTask; });
+        check(Pick(confirmed.Candidates) == 0 && now is >= 2000 and < 3000, "stable verified original within default limit");
+        now = 0;
+        var late = await PopupSearch.Wait(target, () => Task.FromResult<Candidate[]?>(now < 1700 ? recovered :
+            [.. recovered, new(target, new(8, 20))]), default,
+            () => now, (ms, _) => { now += ms; return Task.CompletedTask; });
+        check(late.Candidates.Length == 0, "late exact duplicate vetoes verified original");
+    }
+
+    static async Task NoisyPairs(LocalOcr reader, Action<bool, string> check)
+    {
+        const string target = "抱娃的渔民媳妇";
+        using var stream = new GZipStream(File.OpenRead(Path.Combine(
+            AppContext.BaseDirectory, "fixtures", "fisherPairs.gray.gz")), CompressionMode.Decompress);
+        var scene = new Frame(238, 120, new byte[238 * 120]);
+        Rectangle original = new(0, 0, 238, 40), winter = new(0, 40, 238, 40), other = new(0, 80, 238, 40);
+        int selected = 0, corrected = 0, wrong = 0;
+        for (int i = 0; i < 24; i++)
+        {
+            stream.ReadExactly(scene.Gray);
+            var longer = reader.Read(scene, winter);
+            Task<Candidate[]> Read(Rectangle row) =>
+                PopupReader.Read(scene, new(new(0, 0, 206, 120), [row, winter]), target,
+                    r => r == winter ? longer : reader.Read(scene, r),
+                    (_, _) => Task.FromResult<string?>(null), default, reread: (r, pad) => reader.Read(scene, r, pad));
+            var rows = await Read(original);
+            if (PopupSearch.Choice(target, rows, out _) == 0)
+            {
+                selected++;
+                if (rows[0].VisualReading == "抱娃的渔民娘妇") corrected++;
+            }
+            if (PopupSearch.Choice(target, await Read(other), out _) >= 0) wrong++;
+        }
+        check(selected >= 20 && corrected >= 3 && wrong == 0,
+            $"12px paired OCR: selected {selected}/24, corrected {corrected}, false picks {wrong}/24");
     }
 
     static async Task Omissions(LocalOcr reader, Action<bool, string> check)
@@ -114,7 +178,7 @@ static class HoverTests
             AppContext.BaseDirectory, "fixtures", "omissions.gray.gz")), CompressionMode.Decompress);
         int correct = 0, rejected = 0, cases = 0;
         int rawHits = 0, singleHits = 0, singleCount = 0;
-        int unknownHits = 0, unknownRejected = 0;
+        int unknownHits = 0, unknownRejected = 0, replacedHits = 0, replacedRejected = 0;
         foreach (int size in new[] { 12, 14, 17, 18 })
             foreach (string weight in new[] { "Regular", "Bold" })
                 foreach (string target in new[] { Aunt, "抱娃的渔民媳妇", "林知夏", "张未明", "大壮哥", "县城国营大饭店" })
@@ -164,32 +228,38 @@ static class HoverTests
                         foreach (bool reverse in new[] { false, true })
                         {
                             var outfit = Row(3 - hover);
-                            async Task<int> Index(int variant, int missing)
+                            async Task<int> Index(int variant, string reading)
                             {
                                 var label = Row(variant + hover);
                                 var menu = new Popup(bounds, reverse ? [outfit, label] : [label, outfit]);
-                                var rows = await PopupReader.Read(strips, menu, target, r => r == label && missing < 0
-                                    ? new Reading("", 0) : new Reading(r == label ? target.Remove(missing, 1) : target + "-冬装", 1),
+                                var rows = await PopupReader.Read(strips, menu, target, r => r == label
+                                    ? new Reading(reading, reading.Length == 0 ? 0 : 1) : new Reading(target + "-冬装", 1),
                                     (_, _) => Task.FromResult<string?>(null), default);
                                 return PopupSearch.Choice(target, rows, out _);
                             }
-                            if (await Index(0, -1) == (reverse ? 1 : 0)) unknownHits++;
-                            if (await Index(4, -1) < 0) unknownRejected++;
-                            if (await Index(6, -1) < 0) unknownRejected++;
+                            if (await Index(0, "") == (reverse ? 1 : 0)) unknownHits++;
+                            if (await Index(4, "") < 0) unknownRejected++;
+                            if (await Index(6, "") < 0) unknownRejected++;
                             for (int missing = 0; missing < target.Length; missing++)
                             {
                                 cases++;
-                                if (await Index(0, missing) == (reverse ? 1 : 0)) correct++;
+                                var omitted = target.Remove(missing, 1);
+                                var replaced = omitted.Insert(missing, "误");
+                                if (await Index(0, replaced) == (reverse ? 1 : 0)) replacedHits++;
+                                if (await Index(0, omitted) == (reverse ? 1 : 0)) correct++;
                                 else if (!reverse && missing == 0) Console.WriteLine($"Miss {target} {size} {weight} {hover}");
                                 foreach (int variant in new[] { 4, 6 })
                                 {
-                                    if (await Index(variant, missing) >= 0)
+                                    if (await Index(variant, replaced) < 0) replacedRejected++;
+                                    if (await Index(variant, omitted) >= 0)
                                         throw new Exception($"Wrong selection {target} {size} {weight} {hover} {variant} {missing}");
                                     rejected++;
                                 }
                             }
                         }
                 }
+        check(replacedHits == cases && replacedRejected == cases * 2,
+            $"substitution matrix {replacedHits}/{cases} recovered, {replacedRejected}/{cases * 2} near or short names rejected");
         check(unknownHits == 192 && unknownRejected == 384, "unreadable originals, real near-names and shorter labels");
         Console.WriteLine($"Single row model: {rawHits} -> {singleHits}/{singleCount}");
         check(singleHits == singleCount, "single-row real OCR across fonts, sizes, names and highlight states");

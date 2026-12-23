@@ -227,7 +227,7 @@ public sealed partial class Frame(int width, int height, byte[] gray)
             }
             if (runs != 2 || bottom - top < h * .28 || bottom - top > h * .72 ||
                 Math.Abs(top + bottom - h) > h * .35) continue;
-            if (HasInk(new(x + h / 5 + 1, y0, Math.Max(2, h / 4), h), 1)) continue;
+            if (HasInk(new(x + h / 5 + 1, y0, Math.Max(2, h * 2 / 5), h), 1)) continue;
             if (!HasInk(new(x - h, y0, h - h / 5, h))) continue;
             return new Point(x - Math.Max(1, h / 7), estimate.Y);
         }

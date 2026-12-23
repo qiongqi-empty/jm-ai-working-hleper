@@ -136,6 +136,12 @@ public static class PopupReader
             if (prompt != null && !longer && !clipped && References.VisiblePrefix(text) == null)
                 (text, visualReading) = prompt.Verify(frame, ink, target, text, model,
                     !string.IsNullOrWhiteSpace(full), reading.Confidence < .82);
+            // For two Han characters, require an exact transcription AND
+            // nearly identical pixels in both cells. Never infer a different word.
+            if (target.Length == 2 && han && !clipped && string.IsNullOrWhiteSpace(full) &&
+                text.Length == 0 && model == target && reading.Confidence >= .82 &&
+                Math.Abs(ink.Width / glyph - 2) <= .35 && prompt?.Identical(frame, ink, target) == true)
+                (text, visualReading) = (target, "低置信度同名");
             // A deleted character can leave every emitted token at 100%
             // confidence. The expected number of full cells must be visible.
             if (han && target.Length is >= 3 and <= 12 && !clipped && string.IsNullOrWhiteSpace(full) &&
@@ -144,7 +150,10 @@ public static class PopupReader
                 string raw = text.Length == 0 ? model : text;
                 bool unreadable = text.Length == 0 && !model.Contains('…') &&
                     model.Length <= target.Length && model.All(c => c is >= '\u3400' and <= '\u9fff');
-                if ((unreadable || PromptGlyphs.MissingIndex(target, raw) >= 0) &&
+                // A fully transcribed near-name needs a matching sibling.
+                // Unlike an omission, it may be a different, valid asset.
+                bool substitution = popup.Rows.Length > 1 && PromptGlyphs.OneSubstitution(target, text);
+                if ((unreadable || substitution || PromptGlyphs.MissingIndex(target, raw) >= 0) &&
                     prompt?.Contradicts(frame, ink, target) != true)
                     rechecks.Add((rows.Count, unreadable ? "" : raw, area,
                         popup.Rows.Length == 1 && unreadable && (model.Length == 0 || model == target)));
@@ -169,6 +178,9 @@ public static class PopupReader
                 References.VisiblePrefix(row.Name) == null && bounds[i].Width > ink.Width + glyph * .65 &&
                 PromptGlyphs.SamePrefix(frame, ink, bounds[i], target.Length);
             });
+            // Equal-length substitutions cannot be rescued by padding alone.
+            // Keep an unverified near-name intact so it cannot block a real exact row.
+            if (!supported && original.Length == target.Length) continue;
             bool conflict = false;
             if (!supported && reread != null)
             {

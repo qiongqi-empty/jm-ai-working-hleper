@@ -3,6 +3,12 @@ using System.Text.Json;
 using Assistant.Core;
 using Assistant;
 
+if (args is ["--storyboards", var archive])
+{
+    StoryboardTests.CheckArchive(archive);
+    return;
+}
+
 if (args is ["--thresholds"])
 {
     await ThresholdStudy.Run();
@@ -209,6 +215,14 @@ Check(skipThenMatch.Opened.SequenceEqual([1, 0]) && skipThenMatch.Picked.Sequenc
       timeouts.Any(t => t.Contains("等待 3 秒")) && batch.Contains("已引用 1 项，跳过 1 项"),
       "timeout skips just one marker and continues without clicking it again");
 
+var dotBatch = new FakeCanvas("陆沉舟·冬装");
+var dotLogs = new List<string>();
+var dotSummary = await new Runner(workflow, dotBatch, dotLogs.Add, default).Run();
+Check(dotBatch.Picked.SequenceEqual(["陆沉舟冬装"]) && dotSummary.Contains("已引用 1 项") &&
+    dotLogs.Any(t => t.Contains("间隔号")), "report dot inference and verify original dotted marker is gone");
+var dotConflict = new FakeCanvas("陆沉舟冬装", "陆沉舟·冬装");
+await new Runner(workflow, dotConflict, _ => { }, default).Run();
+Check(dotConflict.Dismissed == 1 && dotConflict.Picked.Count == 1, "distinct dot aliases in a batch cannot share a single asset");
 var customBatch = new FakeCanvas("林知夏", "超时");
 var customLogs = new List<string>();
 var customSummary = await new Runner(workflow, customBatch, customLogs.Add, default, popupTimeoutSeconds: 7).Run();
@@ -286,6 +300,7 @@ using (var compressed = File.OpenRead(Path.Combine(AppContext.BaseDirectory, "fi
 using (var stream = new System.IO.Compression.GZipStream(compressed, System.IO.Compression.CompressionMode.Decompress))
 using (var reader = new LocalOcr())
 {
+    await StoryboardTests.Run(reader, Check);
     await RemainingTests.Run(reader, Check);
     await HoverTests.Run(reader, Check);
     await LongNames.Run(reader, Check);
@@ -521,6 +536,7 @@ sealed class FakeCanvas(params string[] names) : ICanvas
             "白沙湾村口晒谷场与村部办公室" or "白沙湾村口晒谷场与村部食堂" => ["白沙湾村口晒谷场与村部…"],
             "重名" => ["重名", "重名"],
             "缺失" => ["缺失-后缀"],
+            "陆沉舟·冬装" => ["陆沉舟冬装"],
             _ => [item.Name + "-后缀", item.Name]
         };
         return Task.FromResult(new MenuResult(options.Select((name, i) => new Candidate(name, new(i, 0))).ToArray()));
