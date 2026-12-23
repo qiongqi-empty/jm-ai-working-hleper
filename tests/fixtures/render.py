@@ -143,3 +143,24 @@ for size in (12, 14, 17, 18):
                 for fill in (38, 55):
                     strips.extend(row_strip(face, text, fill))
 Path(__file__).with_name('omissions.gray.gz').write_bytes(gzip.compress(strips, mtime=0))
+
+# Leave all glyphs visible while tests make the first transcription fail.
+Path(__file__).with_name('xiaoman.gray.gz').write_bytes(
+    gzip.compress(two_rows('陆小满', '陆小满-冬装'), mtime=0))
+
+# One remaining plain-text @ line between two linked thumbnail rows.
+def prompt_band(size, weight, token):
+    face = ImageFont.truetype(f'/usr/share/fonts/opentype/noto/NotoSansCJK-{weight}.ttc', size, index=2)
+    band = Image.new('L', (256, 40), 30)
+    draw = ImageDraw.Draw(band)
+    draw.text((10, 18), token, font=face, fill=245, anchor='lm')
+    draw.text((10+size, 18), '许清禾', font=face, fill=245, anchor='lm')
+    draw.text((10+4*size, 18), '：锁定人物', font=face, fill=245, anchor='lm')
+    return band.tobytes()
+
+bands = bytearray()
+for size in (12, 14, 16, 17, 18, 20, 21):
+    for weight in ('Regular', 'Bold'):
+        for token in ('@', '◎', '○', '国', ' '):
+            bands.extend(prompt_band(size, weight, token))
+Path(__file__).with_name('remaining.gray.gz').write_bytes(gzip.compress(bands, mtime=0))

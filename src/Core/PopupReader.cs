@@ -22,7 +22,11 @@ public static class PopupReader
             if (gap > row.Height)
             {
                 var tail = frame.InkBounds(Rectangle.FromLTRB(x, row.Top, row.Right, row.Bottom));
-                if (tail.Bottom == row.Bottom && tail.Width < row.Height)
+                var label = frame.InkBounds(Rectangle.FromLTRB(row.Left, row.Top, x - gap / 2, row.Bottom));
+                // Rounding the popup scale can leave one or two blank scan
+                // lines below the hand. A real suffix stays on the baseline.
+                if (!label.IsEmpty && tail.Width < row.Height && row.Bottom - tail.Bottom <= 2 &&
+                    tail.Bottom - label.Bottom >= row.Height / 6 && tail.Height > label.Height)
                     return Rectangle.FromLTRB(row.Left, row.Top, x - gap / 2, row.Bottom);
             }
             started = true;
@@ -74,7 +78,7 @@ public static class PopupReader
         Func<Rectangle, int, Reading>? reread = null)
     {
         var rows = new List<Candidate>();
-        var omissions = new List<(int Index, string Original, Rectangle Area)>();
+        var rechecks = new List<(int Index, string Original, Rectangle Area)>();
         var bounds = new Rectangle[popup.Rows.Length];
         bool han = target.All(c => c is >= '\u3400' and <= '\u9fff');
         double glyph = popup.Bounds.Width * (14.0 / 240);
@@ -138,9 +142,11 @@ public static class PopupReader
                 Math.Abs(ink.Width / glyph - target.Length) <= .48)
             {
                 string raw = text.Length == 0 ? model : text;
-                if (PromptGlyphs.MissingIndex(target, raw) >= 0 &&
+                bool unreadable = text.Length == 0 && !model.Contains('…') &&
+                    model.Length <= target.Length && model.All(c => c is >= '\u3400' and <= '\u9fff');
+                if ((unreadable || PromptGlyphs.MissingIndex(target, raw) >= 0) &&
                     prompt?.Contradicts(frame, ink, target) != true)
-                    omissions.Add((rows.Count, raw, area));
+                    rechecks.Add((rows.Count, unreadable ? "" : raw, area));
             }
             // Keep visibly different clipped outfits in the list. They
             // are not unreadable rows and cannot become the base name.
@@ -148,7 +154,7 @@ public static class PopupReader
                 (!clipped || ink.Width / glyph > target.Length + 2))) text = "";
             rows.Add(new(text, point, text.Length == 0 && !longer, visualReading));
         }
-        foreach (var (index, original, area) in omissions)
+        foreach (var (index, original, area) in rechecks)
         {
             token.ThrowIfCancellationRequested();
             var ink = bounds[index];
@@ -170,14 +176,14 @@ public static class PopupReader
                 {
                     token.ThrowIfCancellationRequested();
                     var vote = reread(area, pad);
-                    return vote.Confidence >= .82 && MarkerResolver.Clean(vote.Text) == target;
+                    return vote.Confidence >= (target.Length <= 3 ? .90 : .82) && MarkerResolver.Clean(vote.Text) == target;
                 }
                 int first = (int)Math.Round(glyph * .25);
                 int second = Math.Max(first + 1, (int)Math.Round(glyph * .36));
                 supported = Confirms(first) && Confirms(second);
             }
             rows[index] = supported
-                ? new(target, rows[index].Center, VisualReading: original)
+                ? new(target, rows[index].Center, VisualReading: original.Length == 0 ? "未读清" : original)
                 : new(original, rows[index].Center, true);
         }
         return rows.ToArray();

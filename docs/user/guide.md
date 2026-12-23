@@ -3,7 +3,7 @@
 ## 首次安装
 
 1. 准备 Windows 10 2004 或更新版本、Windows 11，x64 处理器。建议使用简体中文版 Edge 或 Chrome 。内置中文模型在本机运行，Windows 简体中文 OCR 可补充识别。安装包内含 .NET 运行环境。
-2. 从 [GitHub Releases](https://github.com/qiongqi-empty/jm-ai-working-hleper/releases/latest) 下载带有版本号的安装程序，例如 `AIWorkAssistant-v0.2.4-Setup-x64.exe`。核对文件名、安装窗口和主窗口标题栏的版本是否一致。程序尚未签名，请先核对来源和 SHA256SUMS.txt。点击「下一步」进入目录选择页，默认使用 `%LOCALAPPDATA%\Programs\AIWorkAssistant`。可浏览或手填其他磁盘上的空目录，例如 `D:\Apps\AIWorkAssistant`，确认后点击「安装」。同目录升级直接覆盖；换盘时请先退出并卸载旧版，保留个人配置，然后安装至新目录。
+2. 从 [GitHub Releases](https://github.com/qiongqi-empty/jm-ai-working-hleper/releases/latest) 下载带有版本号的安装程序，例如 `AIWorkAssistant-v0.2.5-Setup-x64.exe`。核对文件名、安装窗口和主窗口标题栏的版本是否一致。程序尚未签名，请先核对来源和 SHA256SUMS.txt。点击「下一步」进入目录选择页，默认使用 `%LOCALAPPDATA%\Programs\AIWorkAssistant`。可浏览或手填其他磁盘上的空目录，例如 `D:\Apps\AIWorkAssistant`，确认后点击「安装」。同目录升级直接覆盖；换盘时请先退出并卸载旧版，保留个人配置，然后安装至新目录。
 3. 从桌面或开始菜单打开程序。首次使用建议在可丢弃的画布副本里测试，保留原提示词。
 
 ## 全自动引用
@@ -78,3 +78,7 @@
 已引用行的缩略图和未引用的 @ 行可以同时出现。助手会逐行补查行首标记，核对名称后再处理。仍需复核结果，尤其是非标准字体、缩放或行首被遮挡时。
 
 助手只在本机处理浏览器画面和辅助功能文本，不上传截图，不读取剪贴板。OCR 可能误识别，请在提交生成之前复核。
+
+## 只剩一项没有引用怎么办
+
+先看记录中有没有「正在匹配」。若扫描为零项，请让行首 @ 到中文冒号完整可见。若已进入匹配且显示「未读清」，保持候选文字无遮挡，等待本轮复核结束。助手会尝试用可见字形或不同留白重新读出原图。只有冬装一行、原图空白或有重名时不会猜选。查看[带图案例](../cases/README.md)可区分这几类情况。

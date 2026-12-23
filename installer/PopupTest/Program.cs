@@ -44,12 +44,13 @@ internal sealed class TestMenu : Form
     }
 
     private void Verify(LocalOcr ocr, Frame before, Frame after, Point caret, string wanted, int rows,
-        int index, Rectangle expected, int editorWidth = 666, PromptGlyphs? prompt = null)
+        int index, Rectangle expected, int editorWidth = 666, PromptGlyphs? prompt = null, bool unreadableFirst = false)
     {
         var popup = after.OpenedMenu(caret, before, editorWidth, out var issue) ?? throw new Exception(issue ?? "Missing popup");
         if (popup.Rows.Length != rows) throw new Exception($"Wrong row count {popup.Rows.Length}");
         var result = Task.Run(async () => await PopupSearch.Wait(wanted,
-            async () => await PopupReader.Read(after, popup, wanted, r => ocr.Read(after, r),
+            async () => await PopupReader.Read(after, popup, wanted,
+                r => unreadableFirst && r == popup.Rows[0] ? new Reading("", 0) : ocr.Read(after, r),
                 (_, _) => Task.FromResult<string?>(null), default, prompt: prompt, reread: (r, pad) => ocr.Read(after, r, pad)), default)).GetAwaiter().GetResult();
         Console.WriteLine(PopupSearch.Describe(result.Candidates));
         int row = PopupSearch.Choice(wanted, result.Candidates, out _);
@@ -95,7 +96,7 @@ internal sealed class TestMenu : Form
 
         // A newly focused gray panel touches half the popup. Its background
         // belongs to the same threshold band as the popup and the hover tint.
-        foreach (var (file, person, x) in new[] { ("strong", "大壮", 40), ("aunt", "老孙家婶子", 6) })
+        foreach (var (file, person, x) in new[] { ("strong", "大壮", 40), ("aunt", "老孙家婶子", 6), ("xiaoman", "陆小满", 18) })
         {
             var scene = new Frame(400, 260, new byte[400 * 260]);
             Array.Fill(scene.Gray, (byte)13);
@@ -106,8 +107,18 @@ internal sealed class TestMenu : Form
             for (int i = 0; i < menu.Length; i++)
                 if (menu[i] != 0) scene.Gray[(32 + i / 300) * scene.Width + x + i % 300] = menu[i];
             window.Verify(ocr, background, window.Render(scene), new Point(x + 150, 229),
-                person, 2, 0, new Rectangle(x + 65, 96, person.Length * 18, 25), 833);
+                person, 2, 0, new Rectangle(x + 65, 96, person.Length * 18, 25), 833, unreadableFirst: file == "xiaoman");
         }
+
+        var band = Fixture("remaining.gray.gz", 70 * 256 * 40);
+        var editor = new Frame(855, 100, new byte[855 * 100]);
+        for (int y = 0; y < 40; y++)
+            Array.Copy(band, (40 * 40 + y) * 256, editor.Gray, (y + 30) * editor.Width, 256);
+        var visible = window.Render(editor);
+        var marker = visible.LeadingMarkers(visible.Area, r => ocr.Read(visible, r)).Single();
+        if (marker.ConfirmedName != "许清禾") throw new Exception("Missing @许清禾");
+        window.VerifyClick(marker.Caret, new Rectangle(80, 45, 5, 9));
+        Console.WriteLine("PASS installed marker and Windows message hit @许清禾 before colon");
 
         var costumes = window.Render(new Frame(320, 320, Fixture("costumes.gray.gz", 320 * 320)));
         var empty = new Frame(320, 320, new byte[320 * 320]);

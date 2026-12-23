@@ -2,7 +2,7 @@ using System.Drawing;
 
 namespace Assistant.Core;
 
-public record Marker(Rectangle Label, Point Caret)
+public record Marker(Rectangle Label, Point Caret, string? ConfirmedName = null, int? AtX = null)
 {
     public bool Near(Target t) =>
         Math.Abs(Caret.X - t.Caret.X) <= Math.Max(4, Label.Height / 2) &&
@@ -45,7 +45,7 @@ public sealed partial class Frame
 
     // Inspect the first glyph of each line independently of UIA/OCR. In
     // particular the Windows OCR tokenizer can omit @ or return ASCII ':'.
-    public IEnumerable<Marker> LeadingMarkers(Rectangle editor)
+    public IEnumerable<Marker> LeadingMarkers(Rectangle editor, Func<Rectangle, Reading>? confirm = null)
     {
         int font = Math.Clamp((int)Math.Round(editor.Width / 47.5), 9, 60);
         // Segment only the leading columns. A bright recording bar or
@@ -81,7 +81,10 @@ public sealed partial class Frame
                         best = error;
                         glyph = new(start + dx, top + dy, size, size);
                     }
-            if (best > 33) continue;
+            // At small and fractional zoom the lighter @ can miss the
+            // template by a few pixels. Require independent evidence from
+            // the whole @name crop before admitting a borderline shape.
+            if (best > 46 || (best > 33 && confirm == null)) continue;
             int center = top + h / 2;
             for (int col = glyph.Right + font / 2; col < editor.Right; col += Math.Max(2, font / 2))
             {
@@ -99,8 +102,19 @@ public sealed partial class Frame
                 caret.X -= trim;
                 if (end + font / 2 >= editor.Right) break;
                 var label = Rectangle.FromLTRB(glyph.Right, top, end - 1, y);
-                if (editor.Contains(label) && HasInk(label))
-                    yield return new(label, caret);
+                if (!editor.Contains(label) || !HasInk(label)) continue;
+                var marker = new Marker(label, caret);
+                if (best > 33)
+                {
+                    var crop = Rectangle.FromLTRB(start, top, label.Right, y);
+                    var read = confirm!(crop);
+                    string text = MarkerResolver.Clean(read.Text);
+                    if (read.Confidence < .90 || !text.StartsWith('@') ||
+                        !MarkerResolver.Fits(marker, editor, text[1..]) ||
+                        MarkerResolver.FromLine(text + "：") != text[1..]) break;
+                    marker = marker with { ConfirmedName = text[1..], AtX = start };
+                }
+                yield return marker;
                 break;
             }
         }
@@ -162,7 +176,7 @@ public static class MarkerResolver
                 unreadable?.Invoke(index);
                 continue;
             }
-            targets.Add(new(name, marker.Caret));
+            targets.Add(new(name, marker.Caret, marker.AtX) { BrowserText = false });
         }
         return targets.Where(t => !ignore.Contains(t.Name, StringComparer.Ordinal))
             .OrderBy(t => t.Caret.Y).ThenBy(t => t.Caret.X).ToArray();

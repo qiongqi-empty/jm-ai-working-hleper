@@ -17,6 +17,8 @@
     <None Include="../../tests/fixtures/costumes.gray.gz" Link="costumes.gray.gz" CopyToOutputDirectory="Always" />
     <None Include="../../tests/fixtures/village.gray.gz" Link="village.gray.gz" CopyToOutputDirectory="Always" />
     <None Include="../../tests/fixtures/strong.gray.gz" Link="strong.gray.gz" CopyToOutputDirectory="Always" />
+    <None Include="../../tests/fixtures/xiaoman.gray.gz" Link="xiaoman.gray.gz" CopyToOutputDirectory="Always" />
+    <None Include="../../tests/fixtures/remaining.gray.gz" Link="remaining.gray.gz" CopyToOutputDirectory="Always" />
     <None Include="../../tests/fixtures/aunt.gray.gz" Link="aunt.gray.gz" CopyToOutputDirectory="Always" />
     <None Include="../../tests/fixtures/fisher.gray.gz" Link="fisher.gray.gz" CopyToOutputDirectory="Always" />
     <None Include="../../tests/fixtures/lawn.gray.gz" Link="lawn.gray.gz" CopyToOutputDirectory="Always" />

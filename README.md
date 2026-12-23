@@ -2,7 +2,7 @@
 
 面向即梦 AI 画布的 Windows 桌面工作流工具。启用「自动引用素材」，粘贴提示词后按 **F9**，或开启 **全自动** 并停下键鼠操作，助手会尝试把可见的 `@名称：` 逐个替换为同名素材引用。跳过 `@上段尾帧：`、无同名项和同名冲突，不点击生成。
 
-[下载最新版本](https://github.com/qiongqi-empty/jm-ai-working-hleper/releases/latest) · [历史版本](https://github.com/qiongqi-empty/jm-ai-working-hleper/releases)
+[下载最新版本](https://github.com/qiongqi-empty/jm-ai-working-hleper/releases/latest) · [识别案例库](docs/cases/README.md) · [历史版本](https://github.com/qiongqi-empty/jm-ai-working-hleper/releases)
 
 请在 Assets 中选择带版本号的 `AIWorkAssistant-vX.Y.Z-Setup-x64.exe`。启动后，可在助手标题栏核对版本。每个标记只点一次，助手会在 4 秒内持续检查候选，无需反复按 F9。
 

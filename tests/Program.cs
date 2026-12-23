@@ -241,6 +241,7 @@ using (var compressed = File.OpenRead(Path.Combine(AppContext.BaseDirectory, "fi
 using (var stream = new System.IO.Compression.GZipStream(compressed, System.IO.Compression.CompressionMode.Decompress))
 using (var reader = new LocalOcr())
 {
+    await RemainingTests.Run(reader, Check);
     await HoverTests.Run(reader, Check);
     await LongNames.Run(reader, Check);
     await PersonNames.Run(reader, Check);

@@ -114,6 +114,7 @@ static class HoverTests
             AppContext.BaseDirectory, "fixtures", "omissions.gray.gz")), CompressionMode.Decompress);
         int correct = 0, rejected = 0, cases = 0;
         int rawHits = 0, singleHits = 0, singleCount = 0;
+        int unknownHits = 0, unknownRejected = 0;
         foreach (int size in new[] { 12, 14, 17, 18 })
             foreach (string weight in new[] { "Regular", "Bold" })
                 foreach (string target in new[] { Aunt, "抱娃的渔民媳妇", "林知夏", "张未明", "大壮哥", "县城国营大饭店" })
@@ -167,11 +168,14 @@ static class HoverTests
                             {
                                 var label = Row(variant + hover);
                                 var menu = new Popup(bounds, reverse ? [outfit, label] : [label, outfit]);
-                                var rows = await PopupReader.Read(strips, menu, target, r => new Reading(
-                                    r == label ? target.Remove(missing, 1) : target + "-冬装", 1),
+                                var rows = await PopupReader.Read(strips, menu, target, r => r == label && missing < 0
+                                    ? new Reading("", 0) : new Reading(r == label ? target.Remove(missing, 1) : target + "-冬装", 1),
                                     (_, _) => Task.FromResult<string?>(null), default);
                                 return PopupSearch.Choice(target, rows, out _);
                             }
+                            if (await Index(0, -1) == (reverse ? 1 : 0)) unknownHits++;
+                            if (await Index(4, -1) < 0) unknownRejected++;
+                            if (await Index(6, -1) < 0) unknownRejected++;
                             for (int missing = 0; missing < target.Length; missing++)
                             {
                                 cases++;
@@ -186,6 +190,7 @@ static class HoverTests
                             }
                         }
                 }
+        check(unknownHits == 192 && unknownRejected == 384, "unreadable originals, real near-names and shorter labels");
         Console.WriteLine($"Single row model: {rawHits} -> {singleHits}/{singleCount}");
         check(singleHits == singleCount, "single-row real OCR across fonts, sizes, names and highlight states");
         Console.WriteLine($"Omission matrix: {correct}/{cases} positives, {rejected} rejected");
