@@ -31,7 +31,7 @@ static class ReviewTests
                 if (rows[0].VisualReading == Misread) recovered++;
             }
         }
-        check(selected > rawHits && recovered > 0 && wrong == 0,
+        check(selected >= 22 && recovered >= 5 && wrong == 0,
             $"single 12px real OCR {rawHits} -> {selected}/24, true near names selected {wrong}/24");
 
         // A fake reader reports the actual crop requested by the algorithm.

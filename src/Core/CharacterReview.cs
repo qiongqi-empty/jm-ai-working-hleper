@@ -13,24 +13,54 @@ internal static class CharacterReview
         "溫温", "疸痘", "祙袜", "祼裸", "耱糖", "艶艷", "踉跟", "迂迁", "闱闹"
     ];
 
-    internal static bool Confirm(string target, string observed, Rectangle area, Rectangle ink,
-        double glyph, Func<Rectangle, int, Reading> read, CancellationToken token)
+    private static bool Layout(string target, string observed, Rectangle ink, double glyph, out int split)
     {
-        if (target.Length is < 3 or > 12 || target.Length != observed.Length || target == observed ||
-            glyph < 9 || ink.Height < glyph * .70 || ink.Height > glyph * 1.30) return false;
-
-        // Anchor at opposite edges so a variable-width separator does not
-        // offset the cells. A two-character costume or name must stay exact.
-        int split = target.IndexOfAny(['·', '-', '_']);
+        split = target.IndexOfAny(['·', '-', '_']);
+        if (target.Length is < 2 or > 12 || observed.Length != target.Length || glyph < 9 ||
+            ink.Height < glyph * .70 || ink.Height > glyph * 1.30) return false;
         double cells = ink.Width / glyph;
         if (split < 0 ? Math.Abs(cells - target.Length) > .45 :
             split == 0 || split == target.Length - 1 || observed[split] != target[split] ||
             cells < target.Length - .95 || cells > target.Length + .25) return false;
+        for (int i = 0; i < target.Length; i++)
+            if (i != split && (target[i] is < '\u3400' or > '\u9fff' || observed[i] is < '\u3400' or > '\u9fff'))
+                return false;
+        return true;
+    }
+
+    internal static bool OneDifference(string target, string observed) =>
+        target.Length == observed.Length && target.Zip(observed).Count(p => p.First != p.Second) == 1;
+
+    // An average score can hide one ambiguous cell. Only accept the
+    // runner-up from that exact cell, never a global edit-distance guess.
+    internal static bool Plausible(string target, Reading reading, Rectangle ink, double glyph)
+    {
+        if (reading.Confidence is not (>= .70 and <= 1) ||
+            !Layout(target, reading.Text, ink, glyph, out int split)) return false;
+        if (reading.Text == target) return true;
+        if (reading.Alternatives.Length != target.Length || !OneDifference(target, reading.Text)) return false;
+        int index = 0;
+        while (target[index] == reading.Text[index]) index++;
+        int start = index > split ? split + 1 : 0;
+        int length = (index < split ? split : target.Length) - start;
+        // Short names often differ only by surname. Ordinals and direction
+        // words are also intentionally different labels.
+        const string qualifiers = "甲乙丙丁戊己庚辛壬癸一二三四五六七八九十上下左右前后男女春夏秋冬";
+        return length >= 3 && !(index == start && length <= 4) &&
+            !qualifiers.Contains(target[index]) && !qualifiers.Contains(reading.Text[index]) &&
+            reading.Alternatives[index] == target[index];
+    }
+
+    internal static bool Confirm(string target, string observed, Rectangle area, Rectangle ink,
+        double glyph, Func<Rectangle, int, Reading> read, CancellationToken token)
+    {
+        if (target == observed || !Layout(target, observed, ink, glyph, out int split)) return false;
+        // Anchor at opposite edges so a variable-width separator does not
+        // offset the cells. A two-character costume or name must stay exact.
         int left = -1, right = -1;
         for (int i = 0; i < target.Length; i++)
         {
             if (i == split) continue;
-            if (target[i] is < '\u3400' or > '\u9fff' || observed[i] is < '\u3400' or > '\u9fff') return false;
             if (target[i] == observed[i]) continue;
             if (split < 0 || i < split)
             {

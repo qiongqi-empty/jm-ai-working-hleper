@@ -147,8 +147,7 @@ public sealed class PromptGlyphs
         model.Length >= item.Name.Length - 1 && model.Length <= item.Name.Length;
 
     internal static bool OneSubstitution(string name, string text) =>
-        text.Length == name.Length && Han(text) &&
-        name.Zip(text).Count(pair => pair.First != pair.Second) == 1;
+        Han(text) && CharacterReview.OneDifference(name, text);
 
     private bool CanReconcile(string text, bool browserTitle)
     {

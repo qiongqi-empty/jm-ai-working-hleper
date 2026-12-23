@@ -316,6 +316,7 @@ using (var reader = new LocalOcr())
 {
     await StoryboardTests.Run(reader, Check);
     await ReviewTests.Run(reader, Check);
+    await NearestTests.Run(Check);
     await RemainingTests.Run(reader, Check);
     await HoverTests.Run(reader, Check);
     await LongNames.Run(reader, Check);

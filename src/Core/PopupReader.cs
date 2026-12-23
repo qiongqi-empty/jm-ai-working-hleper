@@ -80,6 +80,7 @@ public static class PopupReader
         var rows = new List<Candidate>();
         var rechecks = new List<(int Index, string Original, Rectangle Area, bool SingleUnreadable)>();
         var bounds = new Rectangle[popup.Rows.Length];
+        var plausible = new List<(int Index, string Reading)>();
         bool han = target.All(c => c is >= '\u3400' and <= '\u9fff');
         double glyph = popup.Bounds.Width * (14.0 / 240);
         foreach (var row in popup.Rows)
@@ -154,6 +155,14 @@ public static class PopupReader
                 prompt?.Contradicts(frame, ink, target) != true &&
                 CharacterReview.Confirm(target, model, area, ink, glyph, reread, token))
                 (text, visualReading) = (target, model);
+            if (!clipped && string.IsNullOrWhiteSpace(full) && visualReading == null && text != target &&
+                (text.Length == 0 || text == model) && CharacterReview.Plausible(target, reading, ink, glyph) && prompt?.Contradicts(frame, ink, target) != true)
+            {
+                // Keep a readable near-name distinct so it cannot hide
+                // a literal match that appears later in the same menu.
+                if (model != target) text = model;
+                plausible.Add((rows.Count, model));
+            }
             // A deleted character can leave every emitted token at 100%
             // confidence. The expected number of full cells must be visible.
             if (han && target.Length is >= 3 and <= 12 && !clipped && string.IsNullOrWhiteSpace(full) &&
@@ -216,9 +225,23 @@ public static class PopupReader
             // pre-click name to be visible and every cell to match exactly.
             if (!supported && singleUnreadable && !conflict && prompt?.Identical(frame, ink, target) == true)
                 supported = true;
+            if (conflict) plausible.RemoveAll(p => p.Index == index);
             rows[index] = supported
                 ? new(target, rows[index].Center, VisualReading: original.Length == 0 ? "未读清" : original)
                 : new(original, rows[index].Center, true);
+        }
+        // Rank only after every row has had a chance to prove an exact
+        // match. Never break a tie using confidence in the OCR output.
+        if (plausible.Count == 1)
+        {
+            var (index, original) = plausible[0];
+            bool competing = rows.Where((_, i) => i != index).Any(row =>
+                row.Uncertain || row.Name.Length == 0 || References.VisiblePrefix(row.Name) != null ||
+                References.Rank(target, row.Name) > 0 || CharacterReview.OneDifference(target, row.Name));
+            var row = rows[index];
+            if (!competing && row.VisualReading == null && row.Name != target &&
+                (row.Name.Length == 0 || row.Name == original))
+                rows[index] = new(target, row.Center, VisualReading: original) { Nearest = true };
         }
         return rows.ToArray();
     }

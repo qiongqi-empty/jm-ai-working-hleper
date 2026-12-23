@@ -6,7 +6,10 @@ public record Target(string Name, Point Caret, int? AtX = null)
 {
     public bool BrowserText { get; init; } = AtX.HasValue;
 }
-public record Candidate(string Name, Point Center, bool Uncertain = false, string? VisualReading = null);
+public record Candidate(string Name, Point Center, bool Uncertain = false, string? VisualReading = null)
+{
+    public bool Nearest { get; init; }
+}
 
 public interface ICanvas
 {
@@ -156,7 +159,11 @@ public sealed class Runner(Workflow workflow, ICanvas canvas, Action<string> pro
                                 menu = [];
                                 break;
                             }
-                            progress($"第 {index + 1} 行读作「{original}」，经本机复核匹配「{current.Name}」。");
+                            if (menu[index].Nearest)
+                                progress(original == current.Name
+                                    ? $"第 {index + 1} 行为唯一低置信度同名项「{original}」，请复核引用。"
+                                    : $"第 {index + 1} 行「{original}」为唯一近名项，备选字吻合「{current.Name}」，请复核引用。");
+                            else progress($"第 {index + 1} 行读作「{original}」，经本机复核匹配「{current.Name}」。");
                         }
                         if (rank == References.DotMatch)
                             progress($"第 {index + 1} 行「{menu[index].Name}」与「{current.Name}」仅相差一个间隔号，已确认唯一匹配。");

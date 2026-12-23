@@ -87,7 +87,8 @@ public static class PopupSearch
                         long elapsed = milliseconds();
                         if (previous != current || previousRows == null || !previousRows.SequenceEqual(rows))
                             unchangedSince = elapsed;
-                        else if (timeoutMs >= 2000 && elapsed >= 2000 && elapsed - unchangedSince >= 600) return new(rows);
+                        else if (timeoutMs >= 2000 && elapsed >= 2000 && elapsed - unchangedSince >= 600 &&
+                            (!current.Nearest || remaining <= 0)) return new(rows);
                     }
                     else if (remaining <= 0 || previous == current) return new(rows);
                 }

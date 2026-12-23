@@ -44,17 +44,19 @@ internal sealed class TestMenu : Form
     }
 
     private void Verify(LocalOcr ocr, Frame before, Frame after, Point caret, string wanted, int rows,
-        int index, Rectangle expected, int editorWidth = 666, PromptGlyphs? prompt = null, Reading? firstReading = null)
+        int index, Rectangle expected, int editorWidth = 666, PromptGlyphs? prompt = null, Reading? firstReading = null,
+        bool testNearest = false)
     {
         var popup = after.OpenedMenu(caret, before, editorWidth, out var issue) ?? throw new Exception(issue ?? "Missing popup");
         if (popup.Rows.Length != rows) throw new Exception($"Wrong row count {popup.Rows.Length}");
         var result = Task.Run(async () => await PopupSearch.Wait(wanted,
             async () => await PopupReader.Read(after, popup, wanted,
                 r => firstReading != null && r == popup.Rows[0] ? firstReading : ocr.Read(after, r),
-                (_, _) => Task.FromResult<string?>(null), default, prompt: prompt, reread: (r, pad) => ocr.Read(after, r, pad)), default)).GetAwaiter().GetResult();
+                (_, _) => Task.FromResult<string?>(null), default, prompt: prompt, reread: testNearest ? null : (r, pad) => ocr.Read(after, r, pad)), default)).GetAwaiter().GetResult();
         Console.WriteLine(PopupSearch.Describe(result.Candidates));
         int row = PopupSearch.Choice(wanted, result.Candidates, out _);
         if (row != index) throw new Exception($"Wrong candidate index {row}");
+        if (testNearest && !result.Candidates[row].Nearest) throw new Exception("Nearest fallback did not run");
         var point = result.Candidates[row].Center;
         VerifyClick(point, expected);
         Console.WriteLine($"PASS installed model and Windows message hit {wanted} row {row + 1}/{rows} at {point.X},{point.Y}");
@@ -126,6 +128,11 @@ internal sealed class TestMenu : Form
 
         window.Verify(ocr, new Frame(370, 160, new byte[370 * 160]), window.Render(single),
             new Point(185, 137), "罗主任", 1, 0, new Rectangle(100, 67, 54, 27), 855, firstReading: new Reading("罗主住", .99));
+
+        // Simulate an uncertain final character, with no alternate crops.
+        window.Verify(ocr, new Frame(370, 160, new byte[370 * 160]), window.Render(single),
+            new Point(185, 137), "罗主任", 1, 0, new Rectangle(100, 67, 54, 27), 855,
+            firstReading: new Reading("罗主住", .74) { Alternatives = "  任" }, testNearest: true);
 
         var dotted = Fixture("dotted.gray.gz", 300 * 110);
         for (int y = 0; y < 110; y++)
