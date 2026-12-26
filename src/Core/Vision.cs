@@ -14,11 +14,27 @@ public sealed partial class Frame(int width, int height, byte[] gray)
     public int Width => width;
     public int Height => height;
     public byte[] Gray => gray;
+    // Preserve luminance for OCR and motion checks. Dark, saturated images
+    // can have the same luminance as the editor or menu and join its outline.
+    private System.Collections.BitArray? coloured;
+    public static Frame FromBgra(int width, int height, ReadOnlySpan<byte> pixels)
+    {
+        var frame = new Frame(width, height, new byte[width * height]);
+        for (int i = 0; i < frame.Gray.Length; i++)
+        {
+            int b = pixels[4 * i], g = pixels[4 * i + 1], r = pixels[4 * i + 2];
+            byte value = (byte)((r + 2 * g + b) / 4);
+            frame.Gray[i] = value;
+            if (value is >= 24 and <= 68 && Math.Max(r, Math.Max(g, b)) - Math.Min(r, Math.Min(g, b)) > 24)
+                (frame.coloured ??= new(frame.Gray.Length))[i] = true;
+        }
+        return frame;
+    }
     public Rectangle Area => new(0, 0, width, height);
 
     // Connected components on a half-resolution grid. Sampling alternate pixels
     // keeps the scratch buffers small even on a 4K display.
-    private IEnumerable<Rectangle> Components(int low, int high, Rectangle clip, Frame? before = null, int minimumChange = 0, bool separateShades = false, int minimumArea = 350)
+    private IEnumerable<Rectangle> Components(int low, int high, Rectangle clip, Frame? before = null, int minimumChange = 0, bool separateShades = false, int minimumArea = 350, bool neutralOnly = false)
     {
         var roi = Rectangle.Intersect(Area, clip);
         int w = roi.Width / 2, h = roi.Height / 2;
@@ -28,7 +44,7 @@ public sealed partial class Frame(int width, int height, byte[] gray)
             {
                 int offset = (roi.Y + y * 2) * width + roi.X + x * 2;
                 int v = gray[offset];
-                mask[y * w + x] = v >= low && v <= high &&
+                mask[y * w + x] = v >= low && v <= high && (!neutralOnly || coloured?[offset] != true) &&
                     (before == null || Math.Abs(v - before.Gray[offset]) >= minimumChange);
             }
         var queue = new Queue<int>();
@@ -63,7 +79,7 @@ public sealed partial class Frame(int width, int height, byte[] gray)
 
     public Rectangle Editor()
     {
-        var panels = Components(24, 34, Area)
+        var panels = Components(24, 34, Area, neutralOnly: true)
             .Where(p => p.Width >= 325 && p.Height >= 110 && p.Width > p.Height &&
                         p.Width < p.Height * 6 && p.Top > 0 && p.Bottom < height)
             .ToList();
@@ -163,10 +179,10 @@ public sealed partial class Frame(int width, int height, byte[] gray)
             changed > count * .12;
     }
 
-    private IEnumerable<Popup> Menus(Point caret, bool requireInk, Frame? before, int threshold = 0, bool cleanup = false, bool separateShades = false, int minimumArea = 350)
+    private IEnumerable<Popup> Menus(Point caret, bool requireInk, Frame? before, int threshold = 0, bool cleanup = false, bool separateShades = false, int minimumArea = 350, bool neutralOnly = false)
     {
         var nearby = new Rectangle(caret.X - 800, caret.Y - 1200, 1600, 2400);
-        foreach (var blob in Components(35, separateShades ? 48 : 68, nearby, before, threshold, separateShades))
+        foreach (var blob in Components(35, separateShades ? 48 : 68, nearby, before, threshold, separateShades, neutralOnly: true))
         {
             // In the captured UI the menu is 240 CSS px wide, with a 36 px
             // heading and 52 px per result. Infer scale from the measured width.

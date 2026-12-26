@@ -88,7 +88,8 @@ static class GlyphTests
                         async Task<bool> Picks(Frame f, Reading ocr)
                         {
                             var rows = await PopupReader.Read(f, menu, Name, _ => ocr,
-                                (_, _) => Task.FromResult<string?>(null), default, prompt: prompt);
+                                (_, _) => Task.FromResult<string?>(null), default, prompt: prompt,
+                                reread: (r, pad) => reader.Read(f, r, pad), allowSingleOption: true);
                             return PopupSearch.Choice(Name, rows, out _) == 0;
                         }
                         if (blur == 0 && scale == 1)
@@ -106,7 +107,7 @@ static class GlyphTests
                         {
                             var rows = await PopupReader.Read(f, menu, Name, _ => reading,
                                 (_, _) => Task.FromResult<string?>(null), default,
-                                reread: (r, pad) => reader.Read(f, r, pad), binding: bindingMatrix);
+                                reread: (r, pad) => reader.Read(f, r, pad), binding: bindingMatrix, allowSingleOption: true);
                             if (ReferenceEquals(f, tile) && size == 11 && weight == "Bold" && blur == .8 && scale == .88)
                                 check(rows.Single() is { WholeRowConfirmed: true, VisualReading: "抱娃的渔民姐妇", Name: Name } &&
                                     PopupSearch.Choice(Name, rows, out _) == 0,

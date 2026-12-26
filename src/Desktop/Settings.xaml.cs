@@ -15,6 +15,7 @@ public partial class Settings : Window
         Heading.Text = entry.Definition.Name;
         RunKey.Text = entry.Key;
         ToggleKey.Text = entry.ToggleKey;
+        SingleOption.IsChecked = entry.AllowSingleOption;
         PopupTimeout.Text = entry.PopupTimeoutSeconds.ToString();
         PopupPanel.Visibility = TogglePanel.Visibility = entry.IsReference ? Visibility.Visible : Visibility.Collapsed;
         if (entry.Continuous) Manual.Content = "全自动已开启，快捷键可停止或手动重试";
@@ -59,6 +60,7 @@ public partial class Settings : Window
         Result = Result with
         {
             PopupTimeoutSeconds = timeout,
+            AllowSingleOption = SingleOption.IsChecked == true,
             Key = RunKey.Text,
             ToggleKey = ToggleKey.Text,
             Automatic = Auto.IsChecked == true,

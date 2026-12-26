@@ -53,6 +53,9 @@ var restored = JsonSerializer.Deserialize<List<Entry>>(saved, Workflow.Json)!.Si
 Check(restored.Enabled && restored.TriggerText == "Ctrl+F7" && restored.Definition.Id == "jimeng.reference", "persisted entry");
 var oldEntry = JsonSerializer.Serialize(new { entry.Definition, entry.Key, entry.Enabled, entry.Automatic }, Workflow.Json);
 var migrated = JsonSerializer.Deserialize<Entry>(oldEntry, Workflow.Json)!;
+Check(migrated.AllowSingleOption && !JsonSerializer.Deserialize<Entry>(JsonSerializer.Serialize(
+    entry with { AllowSingleOption = false }, Workflow.Json), Workflow.Json)!.AllowSingleOption,
+    "single-option mode defaults on for upgrades and persists opt-out");
 Check(!migrated.Continuous && migrated.ToggleKey == "Ctrl+F9" && migrated.Key == entry.Key, "legacy settings preserve key, continuous off");
 Check(JsonSerializer.Deserialize<Entry>(JsonSerializer.Serialize(entry with { Continuous = true }, Workflow.Json),
     Workflow.Json)!.Continuous, "continuous persists");
@@ -104,6 +107,7 @@ var workflow = Workflow.Parse(source);
 await StudioTests.Check(Check);
 await BindingTests.Check(Check);
 await BatchTests.Run(workflow, Check);
+await OptionTests.Run(workflow, Check);
 Check(Workflow.Parse(source.Replace("F9", "")).Hotkey == "", "import workflow without key");
 Check(Workflow.Parse(source.Replace("F9", "Alt+Shift+P")).Hotkey == "Alt+Shift+P", "import three-key workflow");
 var check = Workflow.Parse(File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "check.json")));
@@ -324,6 +328,7 @@ using (var compressed = File.OpenRead(Path.Combine(AppContext.BaseDirectory, "fi
 using (var stream = new System.IO.Compression.GZipStream(compressed, System.IO.Compression.CompressionMode.Decompress))
 using (var reader = new LocalOcr())
 {
+    await ColorTests.Run(reader, Check);
     await StoryboardTests.Run(reader, Check);
     await SeparatorTests.Run(reader, Check);
     await ReviewTests.Run(reader, Check);

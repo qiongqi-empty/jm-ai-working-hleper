@@ -75,6 +75,7 @@ internal static class CharacterReview
         bool known = (left < 0 || OftenMisread.Contains($"{target[left]}{observed[left]}")) &&
                      (right < 0 || OftenMisread.Contains($"{target[right]}{observed[right]}"));
         int firstPad = -1;
+        var tried = new HashSet<int>();
         // More surrounding whitespace can change a high-confidence
         // substitution. A contradictory spelling always vetoes recovery.
         ReadOnlySpan<double> margins = known ? RecognitionPolicy.Current.ConfusionMargins : RecognitionPolicy.Current.ReviewMargins;
@@ -83,11 +84,18 @@ internal static class CharacterReview
             token.ThrowIfCancellationRequested();
             int pad = (int)Math.Round(glyph * fraction);
             // Two workflow fractions can round to the same physical crop.
-            if (pad == firstPad) continue;
+            if (!tried.Add(pad))
+            {
+                // A third confusion margin may round to a previously blank
+                // crop. Retry with a genuinely different number of pixels.
+                if (!known || pad == firstPad) continue;
+                while (!tried.Add(++pad)) { }
+            }
             var vote = read(area, pad);
             string value = MarkerResolver.Clean(vote.Text);
             if (value.Length > 0 && value != target) return false;
-            if (value != target || vote.Confidence is not (>= .94 and <= 1)) continue;
+            double minimum = singleRow ? .94 : RecognitionPolicy.Current.Minimum;
+            if (value != target || !(vote.Confidence >= minimum && vote.Confidence <= 1)) continue;
             if (firstPad < 0) { firstPad = pad; continue; }
             // A short crop can lose context even when the full name is clear.
             // Only a single visible row with one substitution may bypass it.

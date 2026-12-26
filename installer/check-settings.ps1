@@ -51,6 +51,9 @@ $edit = Find-Setting $dialog 'PopupTimeout'
 $value = $edit.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern)
 if ($value.Current.IsReadOnly -or $value.Current.Value -ne '3') { throw 'Expected editable three-second default.' }
 $value.SetValue('7')
+$single = (Find-Setting $dialog 'SingleOption').GetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern)
+if ($single.Current.ToggleState -ne [System.Windows.Automation.ToggleState]::On) { throw 'Single option mode not enabled.' }
+$single.Toggle()
 $save = Find-Setting $dialog 'SaveSettings'
 $save.GetCurrentPattern($invoke).Invoke()
 

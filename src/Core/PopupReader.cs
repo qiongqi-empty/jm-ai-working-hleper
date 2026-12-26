@@ -75,9 +75,18 @@ public static class PopupReader
         Frame frame, Popup popup, string target, Func<Rectangle, Reading> recognize,
         Func<Rectangle, Point, Task<string?>> fallback, CancellationToken token,
         Func<Rectangle, Point, string?>? browserName = null, PromptGlyphs? prompt = null,
-        Func<Rectangle, int, Reading>? reread = null, BoundGlyphs? binding = null)
+        Func<Rectangle, int, Reading>? reread = null, BoundGlyphs? binding = null, bool allowSingleOption = false)
     {
         var rows = new List<Candidate>();
+        var reviews = new List<(int Index, Rectangle Area, Reading Initial)>();
+        var crops = new Dictionary<(Rectangle, int), Reading>();
+        Reading ReadAgain(Rectangle area, int pad)
+        {
+            token.ThrowIfCancellationRequested();
+            if (!crops.TryGetValue((area, pad), out var vote))
+                crops[(area, pad)] = vote = reread!(area, pad);
+            return vote;
+        }
         var rechecks = new List<(int Index, string Original, Rectangle Area, bool SingleUnreadable)>();
         var bounds = new Rectangle[popup.Rows.Length];
         var plausible = new List<(int Index, string Reading)>();
@@ -170,7 +179,7 @@ public static class PopupReader
             if (reread != null && visualReading == null && !clipped && !longer &&
                 string.IsNullOrWhiteSpace(full) && model != target && (text.Length == 0 || text == model) &&
                 prompt?.Contradicts(frame, ink, target) != true &&
-                CharacterReview.Confirm(target, model, area, ink, glyph, popup.Rows.Length == 1, reread, token, out wholeRowOnly))
+                CharacterReview.Confirm(target, model, area, ink, glyph, popup.Rows.Length == 1, ReadAgain, token, out wholeRowOnly))
                 (text, visualReading) = (target, model);
             if (!clipped && string.IsNullOrWhiteSpace(full) && visualReading == null && text != target &&
                 (text.Length == 0 || text == model) && CharacterReview.Plausible(target, reading, ink, glyph) && prompt?.Contradicts(frame, ink, target) != true)
@@ -180,13 +189,18 @@ public static class PopupReader
                 if (model != target) text = model;
                 plausible.Add((rows.Count, model));
             }
+            if (reread != null && !clipped && string.IsNullOrWhiteSpace(full) &&
+                (model != target || text.Length == 0 || reading.Confidence < .90) &&
+                (!longer || popup.Rows.Length == 1 || References.Rank(target, model) == 2) && prompt?.Contradicts(frame, ink, target) != true)
+                reviews.Add((rows.Count, area, reading));
             // A deleted character can leave every emitted token at 100%
             // confidence. The expected number of full cells must be visible.
             if (han && target.Length is >= 3 and <= 12 && !clipped && string.IsNullOrWhiteSpace(full) &&
                 Math.Abs(ink.Width / glyph - target.Length) <= .48)
             {
                 string raw = text.Length == 0 ? model : text;
-                bool unreadable = text.Length == 0 && !PromptGlyphs.OneSubstitution(target, model) && !model.Contains('…') &&
+                bool fragment = raw.Length > 0 && raw.Length <= target.Length - 2 && target.EndsWith(raw, StringComparison.Ordinal);
+                bool unreadable = (text.Length == 0 || fragment) && !PromptGlyphs.OneSubstitution(target, model) && !model.Contains('…') &&
                     model.Length <= target.Length && model.All(c => c is >= '\u3400' and <= '\u9fff');
                 // If the independent crop could not verify a substitution,
                 // the actual pixels on another row may still corroborate it.
@@ -230,7 +244,7 @@ public static class PopupReader
                 bool Confirms(int pad)
                 {
                     token.ThrowIfCancellationRequested();
-                    var vote = reread(area, pad);
+                    var vote = ReadAgain(area, pad);
                     string value = MarkerResolver.Clean(vote.Text);
                     if (value.Length != 0 && value != target) conflict = true;
                     return vote.Confidence >= (target.Length <= 3 ? .90 : .82) && value == target;
@@ -250,6 +264,26 @@ public static class PopupReader
                 ? new(target, rows[index].Center, VisualReading: original.Length == 0 ? "未读清" : original)
                 : new(original, rows[index].Center, true);
         }
+        var proposals = new List<(int Index, Candidate Candidate)>();
+        foreach (var (index, area, initial) in reviews)
+        {
+            var ink = bounds[index];
+            int originalPad = Math.Max(1, ink.Height / 7);
+            // Reuse full-row readings, including custom workflow margins.
+            // Never count the same pixel padding twice or include a local crop.
+            var pads = crops.Keys.Where(k => k.Item1 == area).Select(k => k.Item2)
+                .Concat(RecognitionPolicy.Current.ReviewMargins.Select(m => (int)Math.Round(m * glyph)))
+                .Concat(Enumerable.Range(originalPad + 1, 2))
+                .Where(p => p != originalPad).Distinct().Take(2).ToArray();
+            Reading[] votes = [initial, ReadAgain(area, pads[0]), ReadAgain(area, pads[1])];
+            rows[index] = OptionReview.Evaluate(rows[index], target, votes, ink.Width / glyph,
+                rows.Count == 1, allowSingleOption, binding != null, out var proposal);
+            if (proposal != null) proposals.Add((index, proposal));
+        }
+        if (proposals is [(var proposedIndex, var proposed)] && !rows.Where((_, i) => i != proposedIndex).Any(r =>
+            r.Uncertain || References.VisiblePrefix(r.Name) != null || References.Rank(target, r.Name) > 0 ||
+            OptionReview.OneEdit(target, r.Name)))
+            rows[proposedIndex] = proposed;
         // Rank only after every row has had a chance to prove an exact
         // match. Never break a tie using confidence in the OCR output.
         if (plausible.Count == 1)
@@ -257,7 +291,7 @@ public static class PopupReader
             var (index, original) = plausible[0];
             bool competing = rows.Where((_, i) => i != index).Any(row =>
                 row.Uncertain || row.Name.Length == 0 || References.VisiblePrefix(row.Name) != null ||
-                References.Rank(target, row.Name) > 0 || CharacterReview.OneDifference(target, row.Name));
+                References.Rank(target, row.Name) > 0 || OptionReview.OneEdit(target, row.Name));
             var row = rows[index];
             if (!competing && row.VisualReading == null && row.Name != target &&
                 (row.Name.Length == 0 || row.Name == original))

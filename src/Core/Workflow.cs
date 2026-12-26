@@ -149,9 +149,12 @@ public static class References
         if (!Valid(name) || !Valid(candidate)) return 0;
         if (candidate == name) return 4;
         if (SeparatorVariant(name, candidate)) return SeparatorMatch;
-        if (candidate.Length > name.Length && candidate.StartsWith(name, StringComparison.Ordinal) &&
-            Separators.Contains(candidate[name.Length]) &&
-            Regex.IsMatch(candidate[(name.Length + 1)..], @"\A智能超清 *4[kK]\z")) return 2;
+        if (candidate.Length > name.Length && candidate.StartsWith(name, StringComparison.Ordinal))
+        {
+            int start = name.Length;
+            if (Separators.Contains(candidate[start])) start++;
+            if (Regex.IsMatch(candidate[start..], @"\A[ 　]*智能超清[ 　]*4[kK]\z")) return 2;
+        }
 
         string? visible = VisiblePrefix(candidate);
         if (visible == null) return 0;

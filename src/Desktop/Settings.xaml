@@ -38,6 +38,9 @@
    </DockPanel>
    <TextBlock Text="每个名称单独计时，确认匹配就提前选择。可填 1 至 60 的整数，默认 3 秒。设为 1 秒时仅选直接确认的同名项。"
               TextWrapping="Wrap" Foreground="{StaticResource Muted}" Margin="0,8,0,0" FontSize="13"/>
+   <CheckBox Name="SingleOption" Content="弹窗仅有一项时放宽匹配" Margin="0,12,0,4"/>
+   <TextBlock Text="三次识别中至少两次读出文字且置信度超过 30% 时，名称不同也可能选中。存在近名素材时请复核或关闭。"
+              TextWrapping="Wrap" Foreground="{StaticResource Muted}" FontSize="13"/>
   </StackPanel>
   <TextBlock Name="Feedback" TextWrapping="Wrap" Foreground="#A03A21" Margin="0,8,0,14" FontSize="13"/>
   <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">

@@ -10,6 +10,8 @@ public record Target(string Name, Point Caret, int? AtX = null)
 }
 public record Candidate(string Name, Point Center, bool Uncertain = false, string? VisualReading = null)
 {
+    internal OptionReview? Review { get; init; }
+    internal IEnumerable<string> Readings => Review?.Names ?? (VisualReading == null ? [] : [VisualReading]);
     public bool WholeRowConfirmed { get; init; }
     public bool VerifiedBinding { get; init; }
     public bool Nearest { get; init; }
@@ -187,7 +189,7 @@ public sealed class Runner(Workflow workflow, ICanvas canvas, Action<string> pro
                     {
                         var candidate = menu[index];
                         if (current.Name != current.PopupName &&
-                            (candidate.Name == current.Name || (candidate.VisualReading == current.Name && !candidate.VerifiedBinding)))
+                            (candidate.Name == current.Name || (candidate.Readings.Contains(current.Name) && !candidate.VerifiedBinding)))
                         {
                             Skip("候选仍为提示词原名，未确认绑定素材");
                             await canvas.Dismiss();
@@ -195,7 +197,7 @@ public sealed class Runner(Workflow workflow, ICanvas canvas, Action<string> pro
                             break;
                         }
                         if (ignored.Any(n => References.CouldReferTo(n, candidate.Name) ||
-                            (candidate.VisualReading is { } raw && References.CouldReferTo(n, raw))))
+                            candidate.Readings.Any(raw => References.CouldReferTo(n, raw))))
                         {
                             Skip("候选名称或复核前的读数与忽略名单冲突");
                             await canvas.Dismiss();
@@ -219,15 +221,26 @@ public sealed class Runner(Workflow workflow, ICanvas canvas, Action<string> pro
                         }
                         if (menu[index].VisualReading is { } original)
                         {
-                            if (targets.Any(t => t.PopupName != current.PopupName && References.Rank(t.PopupName, original) >= References.SeparatorMatch) ||
-                                scriptNames?.Any(n => n != current.PopupName && References.Rank(n, original) >= References.SeparatorMatch) == true)
+                            if (candidate.Readings.Any(raw =>
+                                targets.Any(t => t.PopupName != current.PopupName && References.CouldReferTo(t.PopupName, raw)) ||
+                                scriptNames?.Any(n => n != current.PopupName && References.CouldReferTo(n, raw)) == true))
                             {
-                                Skip("候选初读与本批其他名称相符，无法排除近名素材");
+                                Skip("候选读数与本批其他名称相符，无法排除近名素材");
                                 await canvas.Dismiss();
                                 menu = [];
                                 break;
                             }
-                            if (candidate.WholeRowConfirmed)
+                            if (candidate.Review is { } review)
+                            {
+                                string rule = review.Match switch
+                                {
+                                    OptionMatch.Majority => "多数读数同名",
+                                    OptionMatch.OneEdit => "唯一近名项，可能多字、漏字或错字，请复核",
+                                    _ => "弹窗仅一项，已放宽匹配，请复核"
+                                };
+                                progress($"第 {index + 1} 行三次识别（{review.Description}），{rule}。");
+                            }
+                            else if (candidate.WholeRowConfirmed)
                                 progress($"唯一候选初读为「{original}」，两次整行复读均确认「{current.PopupName}」。");
                             else if (candidate.VerifiedBinding)
                                 progress($"第 {index + 1} 行读作「{original}」，已按绑定名「{current.PopupName}」核对字形。");
