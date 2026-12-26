@@ -13,7 +13,13 @@ if (args is ["--han-scan", var directory])
     CharacterStudy.Scan(directory);
     return;
 }
-if (args is ["--hub", var uri]) { await StudioTests.Hub(new Uri(uri)); return; }
+if (args is ["--hub", var uri])
+{
+    try { await StudioTests.Hub(new Uri(uri)); }
+    catch (Exception ex) { Console.Error.WriteLine(ex.Message); Environment.ExitCode = 1; }
+    return;
+}
+if (args is ["--episode-replay", var replay]) { await EpisodeReplay.Run(replay); return; }
 if (args is ["--storyboards", var archive])
 {
     StoryboardTests.CheckArchive(archive);
@@ -105,6 +111,7 @@ Check(!Shortcuts.Valid("Ctrl+Ctrl+K") && !Shortcuts.Valid("Alt+F4") && !Shortcut
 var source = File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "reference.json"));
 var workflow = Workflow.Parse(source);
 await StudioTests.Check(Check);
+await EpisodeReviewTests.Run(Check);
 await BindingTests.Check(Check);
 await BatchTests.Run(workflow, Check);
 await OptionTests.Run(workflow, Check);
@@ -460,6 +467,10 @@ if (args.Length > 0)
         var frame = new Frame(1424, 1326, File.ReadAllBytes(Path.Combine(args[0], $"test{t}.gray")));
         if (t is 0 or 4 or 16)
         {
+            var previousNode = frame.SelectedVideo(frame.Editor());
+            Check(previousNode == new Rectangle(737, 691, 88, 53) &&
+                frame.NextBlank(previousNode.Value, new()) == new Point(865, 691),
+                $"recording {t}s same next position before and after thumbnail reflow");
             var markers = frame.LeadingMarkers(frame.Editor()).ToArray();
             Check(markers.Count(m => m.Caret == new Point(557, 1053)) == (t == 16 ? 0 : 1), $"recording {t}s lawn pending vs chip");
             if (t == 0)

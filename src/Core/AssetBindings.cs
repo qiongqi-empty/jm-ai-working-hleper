@@ -87,17 +87,19 @@ public sealed class AssetBindings
     }
 
     // Script order lets us recover a binding when OCR dropped a separator in the prompt.
-    internal AssetBindings ForPage(string[] script, int offset, Target[] observed)
+    internal Target[] ForPage(string[] script, int offset, Target[] observed)
     {
-        var page = new AssetBindings();
+        var page = new Target[observed.Length];
+        var destinations = new Dictionary<string, string>(StringComparer.Ordinal);
         for (int i = 0; i < observed.Length; i++)
         {
             string read = observed[i].Name;
             string expected = script[offset + i];
-            string desired = names.GetValueOrDefault(expected, read);
-            if (page.names.TryGetValue(read, out string? other) && other != desired)
-                throw new InvalidOperationException("同一屏的标记读数相同但绑定不同，请核对分隔符。");
-            page.names[read] = desired;
+            string desired = Resolve(expected);
+            if (destinations.TryGetValue(read, out string? other) && other != desired)
+                throw new InvalidOperationException("同一屏的标记读数相同但目标素材不同，请核对分隔符。");
+            destinations[read] = desired;
+            page[i] = observed[i] with { ScriptName = expected, BoundName = names.GetValueOrDefault(expected) };
         }
         return page;
     }

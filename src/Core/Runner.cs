@@ -6,7 +6,8 @@ public record Target(string Name, Point Caret, int? AtX = null)
 {
     public bool BrowserText { get; init; } = AtX.HasValue;
     public string? BoundName { get; init; }
-    public string PopupName => BoundName ?? Name;
+    internal string? ScriptName { get; init; }
+    public string PopupName => BoundName ?? ScriptName ?? Name;
 }
 public record Candidate(string Name, Point Center, bool Uncertain = false, string? VisualReading = null)
 {
@@ -29,6 +30,10 @@ public interface ICanvas
 public sealed class Runner(Workflow workflow, ICanvas canvas, Action<string> progress, CancellationToken token, Observation? expected = null,
     int popupTimeoutSeconds = PopupSearch.DefaultTimeoutSeconds, string[]? scriptNames = null, AssetBindings? bindings = null)
 {
+    // Reuse the validated ordered scan as the initial page. Locate still
+    // re-reads before each click, including the first one.
+    internal Target[]? EpisodePage { get; init; }
+    internal int ConfirmedCount => successes;
     public bool AllReplaced => successes > 0 && skipped == 0 && pending is { Count: 0 } && scanIssue == null;
     private readonly string[] ignored = workflow.Ignore.Select(MarkerResolver.Clean).ToArray();
     private List<string>? pending;
@@ -73,6 +78,10 @@ public sealed class Runner(Workflow workflow, ICanvas canvas, Action<string> pro
     private async Task<Target[]> Locate(Target item)
     {
         var scan = await canvas.Scan(workflow.Ignore);
+        if (EpisodePage != null && (canvas.Unreadable.Count != 0 || scan.Length < pending!.Count ||
+            pending.Where((name, i) => name != scan[i].Name &&
+                !(trackSeparator && name == item.Name && !scan[i].BrowserText &&
+                  References.SeparatorVariant(name, scan[i].Name))).Any())) return [];
         var matches = scan.Where(t => t.Name == item.Name).ToArray();
         if (matches.Length != 0 || !trackSeparator) return matches;
         // Rerendering after a previous click can change how a tiny mark
@@ -104,7 +113,9 @@ public sealed class Runner(Workflow workflow, ICanvas canvas, Action<string> pro
                     await Execute(test ? step.Body! : step.Else ?? []);
                     break;
                 case "scan" when current == null:
-                    targets = await canvas.Scan(workflow.Ignore);
+                    if (EpisodePage != null && pending != null)
+                        throw new InvalidOperationException("整集引用中重复扫描会改变本页范围，已暂停。");
+                    targets = EpisodePage ?? await canvas.Scan(workflow.Ignore);
                     if (bindings != null)
                         targets = targets.Select(t => t with { BoundName = bindings.Resolve(t) }).ToArray();
                     if (pending == null && expected != null && (canvas.Unreadable.Count != expected.Unreadable ||
@@ -139,6 +150,7 @@ public sealed class Runner(Workflow workflow, ICanvas canvas, Action<string> pro
                         if (menu.Length > 0) { await canvas.Dismiss(); menu = []; }
                         if (!selected) skipped++;
                         current = null;
+                        if (EpisodePage != null && !selected) break;
                     }
                     break;
                 case "open" when current != null && !selected && menu.Length == 0:
@@ -160,11 +172,11 @@ public sealed class Runner(Workflow workflow, ICanvas canvas, Action<string> pro
                         Skip("重新扫描两次仍无法定位，请检查滚动位置或录屏遮挡");
                         break;
                     }
-                    current = fresh[occurrence] with { BoundName = current.BoundName };
+                    current = fresh[occurrence] with { BoundName = current.BoundName, ScriptName = current.ScriptName };
                     freshCount = fresh.Length;
                     unreadableBefore = canvas.Unreadable.Count;
                     if (current.Name != current.PopupName)
-                        progress($"已定位提示词「{current.Name}」，按绑定素材「{current.PopupName}」选择候选。");
+                        progress($"已定位提示词「{current.Name}」，按{(current.BoundName == null ? "剧本原名" : "绑定素材")}「{current.PopupName}」选择候选。");
                     progress($"正在匹配「{current.PopupName}」，等待候选加载（最多 {popupTimeoutSeconds} 秒）。");
                     token.ThrowIfCancellationRequested();
                     var result = await canvas.Open(current, popupTimeoutSeconds);
@@ -188,7 +200,7 @@ public sealed class Runner(Workflow workflow, ICanvas canvas, Action<string> pro
                     else
                     {
                         var candidate = menu[index];
-                        if (current.Name != current.PopupName &&
+                        if (current.BoundName != null && current.Name != current.PopupName &&
                             (candidate.Name == current.Name || (candidate.Readings.Contains(current.Name) && !candidate.VerifiedBinding)))
                         {
                             Skip("候选仍为提示词原名，未确认绑定素材");
@@ -263,14 +275,22 @@ public sealed class Runner(Workflow workflow, ICanvas canvas, Action<string> pro
                         progress($"已点击第 {index + 1} 行「{menu[index].Name}」，正在核对引用。");
                         // Slow rendering may leave the old text visible after a
                         // click. Re-read only, never submit the same click twice.
+                        int confirmations = 0;
                         for (int attempt = 0; attempt < RecognitionPolicy.Current.ConfirmAttempts; attempt++)
                         {
                             if (attempt > 0) await Task.Delay(RecognitionPolicy.Current.ConfirmDelayMs, token);
                             var remaining = await canvas.Scan(workflow.Ignore);
                             if (canvas.Unreadable.Count > unreadableBefore ||
                                 remaining.Count(t => t.Name == current.Name ||
-                                    (trackSeparator && References.SeparatorVariant(current.Name, t.Name))) != freshCount - 1) continue;
-                            pending!.Remove(current.Name);
+                                    (trackSeparator && References.SeparatorVariant(current.Name, t.Name))) != freshCount - 1)
+                            {
+                                confirmations = 0;
+                                continue;
+                            }
+                            // A transient repaint cannot finish a shot and create the next node.
+                            if (EpisodePage != null && ++confirmations < 2) continue;
+                            if (EpisodePage != null) pending!.RemoveAt(pending.Count - 1);
+                            else pending!.Remove(current.Name);
                             successes++;
                             selected = true;
                             break;

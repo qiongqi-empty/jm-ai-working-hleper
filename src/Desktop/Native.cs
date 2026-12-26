@@ -23,6 +23,7 @@ internal static class Native
     [DllImport("user32")] internal static extern bool GetCursorPos(out Point point);
     [DllImport("user32")] internal static extern bool SetCursorPos(int x, int y);
     [DllImport("user32")] internal static extern void mouse_event(uint flags, int dx, int dy, uint data, nuint extra);
+    [DllImport("user32")] internal static extern uint GetClipboardSequenceNumber();
     [DllImport("user32")] internal static extern void keybd_event(byte key, byte scan, uint flags, nuint extra);
     [DllImport("user32")] internal static extern short GetAsyncKeyState(int key);
     [DllImport("user32")] internal static extern bool RegisterHotKey(nint h, int id, uint mods, uint key);

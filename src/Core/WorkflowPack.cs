@@ -61,35 +61,41 @@ public record WorkflowPack(int Schema, string Version, int Build, int MinAppBuil
 public sealed class PackStore(string directory)
 {
     private string PathOf(string name) => Path.Combine(directory, name + ".json");
-    public WorkflowPack Read(Action<string> log)
+    private static WorkflowPack? External(string file, Action<string> log)
     {
-        foreach (var file in new[] { PathOf("official"), PathOf("previous") })
+        if (!File.Exists(file)) return null;
+        try
         {
-            if (!File.Exists(file)) continue;
-            try
-            {
-                if (new FileInfo(file).Length > WorkflowPack.Limit) throw new InvalidDataException("工作流文件过大。");
-                var pack = WorkflowPack.Parse(File.ReadAllText(file));
-                if (pack.Build > WorkflowPack.Bundled.Build) return pack;
-            }
-            catch (Exception ex) { log($"工作流包读取失败，尝试恢复。{ex.Message}"); }
+            if (new FileInfo(file).Length > WorkflowPack.Limit) throw new InvalidDataException("工作流文件过大。");
+            var pack = WorkflowPack.Parse(File.ReadAllText(file));
+            return pack.Build > WorkflowPack.Bundled.Build ? pack : null;
         }
-        return WorkflowPack.Bundled;
+        catch (Exception ex)
+        {
+            log($"工作流包读取失败，尝试恢复。{ex.Message}");
+            return null;
+        }
     }
+
+    public WorkflowPack Read(Action<string> log) =>
+        External(PathOf("official"), log) ?? External(PathOf("previous"), log) ?? WorkflowPack.Bundled;
 
     public WorkflowPack Install(string json, int build, string version)
     {
         var next = WorkflowPack.Parse(json);
-        if (next.Build != build || next.Version != version || build <= Read(_ => { }).Build)
+        var path = PathOf("official");
+        var primary = External(path, _ => { });
+        var current = primary ?? External(PathOf("previous"), _ => { }) ?? WorkflowPack.Bundled;
+        if (next.Build != build || next.Version != version || build <= current.Build)
             throw new InvalidDataException("工作流版本或构建号不匹配，已保留原版本。");
         Directory.CreateDirectory(directory);
-        var path = PathOf("official");
         var temp = path + "." + Guid.NewGuid().ToString("N");
         try
         {
             File.WriteAllText(temp, json);
-            if (File.Exists(path)) File.Replace(temp, path, PathOf("previous"));
-            else File.Move(temp, path);
+            // When running from previous.json, leave that last good copy untouched.
+            if (primary != null) File.Replace(temp, path, PathOf("previous"));
+            else File.Move(temp, path, true);
         }
         finally { File.Delete(temp); }
         return next;
@@ -99,11 +105,11 @@ public sealed class PackStore(string directory)
     {
         var path = PathOf("official");
         var backup = PathOf("previous");
-        if (File.Exists(backup))
+        if (External(backup, _ => { }) != null) File.Move(backup, path, true);
+        else
         {
-            WorkflowPack.Parse(File.ReadAllText(backup));
-            File.Move(backup, path, true);
+            File.Delete(backup);
+            File.Delete(path);
         }
-        else File.Delete(path);
     }
 }

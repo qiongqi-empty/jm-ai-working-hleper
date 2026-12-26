@@ -115,6 +115,13 @@ static class StoryboardTests
             var frame = new Frame(w, 120, new byte[w * 120]);
             stream.ReadExactly(frame.Gray);
             var editor = new Rectangle(0, 0, w, 60);
+            var input = new Frame(w, w / 3, new byte[w * (w / 3)]);
+            var first = Frame.FirstVideoLine(input.Area);
+            Array.Copy(frame.Gray, 0, input.Gray, (first.Top + first.Height / 2 - 28) * w, w * 60);
+            string Read(Frame f, Rectangle r) => reader.Read(f, r).Text;
+            check(input.ShowsPromptStart(input.Area, $"@{label}：锁定人物", Read) &&
+                !input.ShowsPromptStart(input.Area, "画面结尾已经切换到夜景", Read),
+                $"verify prompt start vs wrong page at {size}px");
             var marker = frame.LeadingMarkers(editor, r => reader.Read(frame, r)).Single();
             var read = marker.ConfirmedName ?? MarkerResolver.Local(marker, editor, pad => reader.Read(frame, marker.Label, pad));
             var proof = PromptGlyphs.Capture(frame, editor, new Target(label, marker.Caret, marker.AtX) { BrowserText = false });

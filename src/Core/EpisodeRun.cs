@@ -30,7 +30,7 @@ public sealed partial class Frame
     // Exclude the upload tile and the footer. The placeholder includes a
     // medium-gray @ button, brighter than the rest of its text. Only a narrow
     // insertion caret at the very start may be as bright as actual text.
-    private static Rectangle VideoBody(Rectangle field) => Rectangle.FromLTRB(
+    public static Rectangle VideoBody(Rectangle field) => Rectangle.FromLTRB(
         field.Left + field.Width / 100, field.Top + field.Width * 9 / 100,
         field.Right - field.Width / 100, field.Bottom - field.Width / 50);
 
@@ -40,6 +40,24 @@ public sealed partial class Frame
     {
         var ink = InkBounds(VideoBody(field), 185);
         return ink.Width > CaretWidth(field) && ink.Height >= 4 && HasInk(ink, 10, 185);
+    }
+
+    // Ctrl+Home or wheel delivery alone does not establish the viewport.
+    // Check the first text line, including ignored @ markers and plain prose.
+    public static Rectangle FirstVideoLine(Rectangle field) => new(field.Left + field.Width / 100,
+        field.Top + field.Width / 10, field.Width * 45 / 100, field.Width * 4 / 100);
+
+    public bool ShowsPromptStart(Rectangle field, string prompt, Func<Frame, Rectangle, string> read)
+    {
+        var line = FirstVideoLine(field);
+        if (!field.Contains(line) || !HasInk(line, 10, 185)) return false;
+        static string Key(string s) => new(s.Where(char.IsLetterOrDigit).Take(12).ToArray());
+        string first = prompt.TrimStart().Split(['\r', '\n'], 2)[0];
+        string expected = Key(first);
+        string actual = Key(read(this, line));
+        if (expected.Length == 0) return false;
+        // This tolerance only confirms scrolling. It never authorizes a material.
+        return expected == actual || (expected.Length >= 8 && OptionReview.OneEdit(expected, actual));
     }
 
     public Rectangle? EmptyVideoEditor(Func<Frame, Rectangle, string> read)
@@ -78,7 +96,8 @@ public sealed partial class Frame
     public Rectangle? SelectedVideo(Rectangle field)
     {
         // Fast mode docks the editor directly below the node. Other modes
-        // insert a palette strip. Never choose between two plausible nodes.
+        // insert a palette strip. Thumbnails can join the editor mask to
+        // part of that strip. Never choose between two plausible nodes.
         int w = field.Width, center = field.Left + w / 2;
         var search = Rectangle.FromLTRB(center - w / 3, field.Top - w * 2 / 3,
             center + w / 3, field.Top - w / 100);
@@ -88,8 +107,7 @@ public sealed partial class Frame
                 r.Width >= 32 && r.Height >= 19 &&
                 r.Width >= r.Height * .38 && r.Width <= r.Height * 2.6 &&
                 Math.Abs(r.Left + r.Width / 2 - center) <= Math.Max(7, r.Width / 5) &&
-                ((field.Top - r.Bottom >= w * .025 && field.Top - r.Bottom <= w * .06) ||
-                 (field.Top - r.Bottom >= w * .10 && field.Top - r.Bottom <= w * .16)) &&
+                field.Top - r.Bottom >= w * .025 && field.Top - r.Bottom <= w * .16 &&
                 r.Top > 0 && r.Top > search.Top).ToArray();
         return found.Length == 1 ? found[0] : null;
     }
@@ -155,7 +173,11 @@ public sealed class EpisodeRun(Workflow reference, int timeout, NodeOffset offse
             var shot = shots[i];
             var wanted = shot.ReferenceNames(reference.Ignore);
             log($"第 {shot.Episode} 集 · 第 {shot.Number} 段，等待新建节点菜单。");
-            if (i > 0) await canvas.DoubleClickNext(offset);
+            if (i > 0)
+            {
+                await canvas.DoubleClickNext(offset);
+                token.ThrowIfCancellationRequested();
+            }
             await canvas.WaitForMenu();
             token.ThrowIfCancellationRequested();
             await canvas.CreateVideo();
@@ -166,31 +188,40 @@ public sealed class EpisodeRun(Workflow reference, int timeout, NodeOffset offse
             {
                 token.ThrowIfCancellationRequested();
                 var pending = await canvas.Scan(reference.Ignore);
+                bool MatchesPage() => canvas.Unreadable.Count == 0 && pending.Length <= wanted.Length - done &&
+                    pending.Select((t, k) => References.Rank(wanted[done + k], t.Name)).All(rank => rank >= References.SeparatorMatch);
+                // A repaint can briefly expose a clipped row or an empty page.
+                for (int retry = 0; retry < 2 && (pending.Length == 0 || !MatchesPage()); retry++)
+                {
+                    await Task.Delay(160, token);
+                    pending = await canvas.Scan(reference.Ignore);
+                }
                 if (pending.Length > wanted.Length - done || canvas.Unreadable.Count != 0)
                     throw new InvalidOperationException($"第 {shot.Number} 段还应有 {wanted.Length - done} 个引用，读到 {pending.Length} 个，未读清 {canvas.Unreadable.Count} 个。已保留节点，请核对后继续。");
                 if (pending.Length == 0)
                 {
-                    // Only page past previously verified rows. A blank first
-                    // view might mean a failed paste or a different editor.
-                    if (done == 0 || ++scrolls > 4)
+                    // The prompt start has been verified. A long introduction
+                    // can put even the first reference below the fold.
+                    if (++scrolls > 12)
                         throw new InvalidOperationException($"第 {shot.Number} 段未找到「{wanted[done]}」，已暂停。");
                     log($"向下核对剩余 {wanted.Length - done} 个标记。");
                     await canvas.ScrollReferences();
                     continue;
                 }
-                // A visible page must be an ordered prefix of the remaining script.
-                for (int k = 0; k < pending.Length; k++)
-                    if (References.Rank(wanted[done + k], pending[k].Name) < References.SeparatorMatch)
-                        throw new InvalidOperationException($"第 {shot.Number} 段第 {done + k + 1} 个标记与剧本「{wanted[done + k]}」不一致，已暂停。");
-                var runner = new Runner(reference, canvas, log, token,
-                    new Observation(0, "", pending.Select(t => t.Name).ToArray(), 0), timeout,
-                    wanted.Take(done).Concat(wanted.Skip(done + pending.Length)).Select(choices.Resolve).ToArray(),
-                    choices.ForPage(wanted, done, pending));
+                if (!MatchesPage())
+                    throw new InvalidOperationException($"第 {shot.Number} 段可见标记与剧本从「{wanted[done]}」起的顺序不一致，已暂停。");
+                var runner = new Runner(reference, canvas, log, token, popupTimeoutSeconds: timeout,
+                    scriptNames: wanted.Take(done).Concat(wanted.Skip(done + pending.Length)).Select(choices.Resolve).ToArray())
+                    { EpisodePage = choices.ForPage(wanted, done, pending) };
                 log(await runner.Run());
-                if (!runner.AllReplaced) throw new InvalidOperationException($"第 {shot.Number} 段有未确认的引用，已暂停，请核对当前节点。");
+                if (!runner.AllReplaced || runner.ConfirmedCount != pending.Length)
+                    throw new InvalidOperationException($"第 {shot.Number} 段有未确认的引用，已暂停，请核对当前节点。");
                 done += pending.Length;
                 scrolls = 0;
             }
+            token.ThrowIfCancellationRequested();
+            if (wanted.Length > 0 && ((await canvas.Scan(reference.Ignore)).Length != 0 || canvas.Unreadable.Count != 0))
+                throw new InvalidOperationException($"第 {shot.Number} 段仍有未核对的可见标记，已暂停。");
             token.ThrowIfCancellationRequested();
             complete(shot);
         }
