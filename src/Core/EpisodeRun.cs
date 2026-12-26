@@ -27,6 +27,21 @@ public sealed partial class Frame
         return matches.Count == 1 ? matches[0] : null;
     }
 
+    // Exclude the upload tile and the footer. The placeholder includes a
+    // medium-gray @ button, brighter than the rest of its text. Only a narrow
+    // insertion caret at the very start may be as bright as actual text.
+    private static Rectangle VideoBody(Rectangle field) => Rectangle.FromLTRB(
+        field.Left + field.Width / 100, field.Top + field.Width * 9 / 100,
+        field.Right - field.Width / 100, field.Bottom - field.Width / 50);
+
+    private static int CaretWidth(Rectangle field) => Math.Max(2, field.Width / 250);
+
+    public bool HasVideoText(Rectangle field)
+    {
+        var ink = InkBounds(VideoBody(field), 185);
+        return ink.Width > CaretWidth(field) && ink.Height >= 4 && HasInk(ink, 10, 185);
+    }
+
     public Rectangle? EmptyVideoEditor(Func<Frame, Rectangle, string> read)
     {
         Rectangle field;
@@ -34,12 +49,25 @@ public sealed partial class Frame
         if (field.Height < field.Width * .15 || field.Height > field.Width * .31) return null;
         var region = new Rectangle(field.Left + field.Width / 100, field.Top + field.Width * 10 / 100,
             field.Width * 65 / 100, field.Width * 4 / 100);
-        if (!field.Contains(region) || HasInk(region, 18)) return null;
-        // The placeholder is gray on gray. Stretch just the cropped line.
+        if (!field.Contains(region)) return null;
+        var body = VideoBody(field);
+        var ink = InkBounds(body, 185);
+        if (!ink.IsEmpty && (ink.Width > CaretWidth(field) ||
+            ink.Left > body.Left + field.Width / 80 || ink.Bottom > region.Bottom + field.Width / 100))
+            return null;
+        // Keep the dim-text veto outside the inline @. Remove the caret
+        // only from the OCR copy so blinking cannot spoil the first glyph.
+        int bright = 0;
         var pixels = new byte[region.Width * region.Height];
         for (int y = 0; y < region.Height; y++)
             for (int x = 0; x < region.Width; x++)
-                pixels[y * region.Width + x] = (byte)Math.Clamp((Gray[(region.Top + y) * Width + region.Left + x] - 38) * 3, 0, 255);
+            {
+                if (ink.Contains(region.Left + x, region.Top + y)) continue;
+                int value = Gray[(region.Top + y) * Width + region.Left + x];
+                if (value > 138 && (x < field.Width * .28 || x > field.Width * .48) && ++bright >= 18)
+                    return null;
+                pixels[y * region.Width + x] = (byte)Math.Clamp((value - 38) * 3, 0, 255);
+            }
         var strip = new Frame(region.Width, region.Height, pixels);
         if (!strip.HasInk(strip.Area, 15)) return null;
         var text = read(strip, strip.Area);
@@ -49,17 +77,43 @@ public sealed partial class Frame
 
     public Rectangle? SelectedVideo(Rectangle field)
     {
-        // Selected node is centered over the floating editor, above the
-        // palette strip. Neighboring nodes may have identical dimensions.
+        // Fast mode docks the editor directly below the node. Other modes
+        // insert a palette strip. Never choose between two plausible nodes.
         int w = field.Width, center = field.Left + w / 2;
-        var search = new Rectangle(center - w / 3, field.Top - w * 2 / 3, w * 2 / 3, w * 59 / 100);
-        var found = Components(18, 48, search, minimumArea: 120).Where(r =>
-            r.Width >= 32 && r.Height >= 19 && r.Width < w / 2 &&
-            r.Width >= r.Height * .38 && r.Width <= r.Height * 2.6 &&
-            Math.Abs(r.Left + r.Width / 2 - center) <= Math.Max(7, r.Width / 5) &&
-            field.Top - r.Bottom >= w * .10 && field.Top - r.Bottom <= w * .16 &&
-            r.Top > 0 && r.Top > search.Top).ToArray();
+        var search = Rectangle.FromLTRB(center - w / 3, field.Top - w * 2 / 3,
+            center + w / 3, field.Top - w / 100);
+        var found = Components(18, 48, search, minimumArea: 120)
+            .Where(r => r.Width >= 32 && r.Height >= 19 && r.Width < w / 2)
+            .Select(NodeBody).Where(r =>
+                r.Width >= 32 && r.Height >= 19 &&
+                r.Width >= r.Height * .38 && r.Width <= r.Height * 2.6 &&
+                Math.Abs(r.Left + r.Width / 2 - center) <= Math.Max(7, r.Width / 5) &&
+                ((field.Top - r.Bottom >= w * .025 && field.Top - r.Bottom <= w * .06) ||
+                 (field.Top - r.Bottom >= w * .10 && field.Top - r.Bottom <= w * .16)) &&
+                r.Top > 0 && r.Top > search.Top).ToArray();
         return found.Length == 1 ? found[0] : null;
+    }
+
+    // The title above the frame and the two side handles can touch its
+    // connected component. Use the dense rectangle for alignment and spacing.
+    private Rectangle NodeBody(Rectangle box)
+    {
+        // Recover the leading pixel skipped by the half-resolution grid.
+        box = Rectangle.Intersect(Area, Rectangle.Inflate(box, 1, 1));
+        int[] columns = new int[box.Width], rows = new int[box.Height];
+        for (int y = 0; y < box.Height; y++)
+            for (int x = 0; x < box.Width; x++)
+                if (Gray[(box.Top + y) * Width + box.Left + x] is >= 18 and <= 48)
+                {
+                    columns[x]++;
+                    rows[y]++;
+                }
+        int left = Array.FindIndex(columns, count => count * 2 > box.Height);
+        int top = Array.FindIndex(rows, count => count * 2 > box.Width);
+        if (left < 0 || top < 0) return Rectangle.Empty;
+        int right = Array.FindLastIndex(columns, count => count * 2 > box.Height);
+        int bottom = Array.FindLastIndex(rows, count => count * 2 > box.Width);
+        return Rectangle.FromLTRB(box.Left + left, box.Top + top, box.Left + right + 1, box.Top + bottom + 1);
     }
 
     public Point? NextBlank(Rectangle node, NodeOffset offset)

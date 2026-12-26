@@ -157,7 +157,40 @@ static class StudioTests
                 $"same row, relative spacing and XY at {scale}%");
             frame.Gray[next.Y * frame.Width + next.X] = 28;
             check(frame.NextBlank(node, new()) == null && frame.NextBlank(node, new(1200, 0)) == null, "obstructed or offscreen blocks double click");
-            Array.Fill(frame.Gray, (byte)240, field!.Value.Y * frame.Width + field.Value.X, 30);
+            frame.Gray[next.Y * frame.Width + next.X] = 13;
+            // Switch from the layout with a palette to a compact portrait
+            // node. A bright inline @ alone used to veto the whole line.
+            var edit = frame.Editor();
+            void Paint(Rectangle part, byte value)
+            {
+                for (int y = part.Top; y < part.Bottom; y++)
+                    Array.Fill(frame.Gray, value, y * frame.Width + part.Left, part.Width);
+            }
+            Paint(node, 13);
+            var portrait = new Rectangle(484, edit.Top - edit.Width * 4 / 100 - 58, 32, 58);
+            Paint(portrait, 28);
+            Paint(new(portrait.Left, portrait.Top - 6, 10, 6), 32);
+            Paint(new(portrait.Right, portrait.Top + 26, 6, 6), 32);
+            var current = frame.SelectedVideo(edit);
+            check(current is { } compact && Math.Abs(compact.Top - portrait.Top) <= 1 &&
+                Math.Abs(compact.Width - portrait.Width) <= 1 && frame.NextBlank(compact, new())?.Y == compact.Top, $"compact portrait without palette at {scale}%");
+            var line = field!.Value;
+            int baseline = line.Top + line.Height / 2;
+            Paint(new(line.Left + edit.Width * 37 / 100, baseline - 4, 8, 8), 165);
+            check(frame.HasInk(line, 18) && frame.EmptyVideoEditor(Read) == line && !frame.HasVideoText(edit),
+                $"inline @ permits focus without confirming paste at {scale}%");
+            check(frame.EmptyVideoEditor((_, _) => "最多") == null, "icon and just one keyword cannot authorize paste");
+            Paint(new(line.Left + 2, line.Top, 2, line.Height), 240);
+            check(frame.EmptyVideoEditor(Read) == line && !frame.HasVideoText(edit),
+                $"focused caret is not pasted text at {scale}%");
+            Paint(new(line.Left + 20, baseline - 2, 20, 4), 160);
+            check(frame.EmptyVideoEditor((_, _) => "最多参考") == null, "dim text outside @ still blocks paste");
+            Paint(new(line.Left + 20, baseline - 2, 20, 4), 30);
+            Paint(new(line.Right + 10, line.Bottom + 1, 30, 9), 240);
+            check(frame.EmptyVideoEditor((_, _) => "最多参考") == null && frame.HasVideoText(edit),
+                $"late body render outside the OCR crop blocks another paste at {scale}%");
+            Paint(new(line.Right + 10, line.Bottom + 1, 30, 9), 30);
+            Array.Fill(frame.Gray, (byte)240, line.Y * frame.Width + line.X, 30);
             check(frame.EmptyVideoEditor(Read) == null, "occupied editor does not accept another paste");
         }
         var shots = new[] { new Shot(1, 1, "", "@甲：原文", ""), new Shot(1, 2, "", "第二段", "") };
