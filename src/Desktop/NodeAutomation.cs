@@ -97,8 +97,10 @@ internal sealed partial class JimengCanvas
     {
         var region = await WaitStable(f => f.EmptyVideoEditor(Read), Group.PanelTimeoutMs,
             "未能确认新视频的空白提示词区域，未粘贴。请检查面板位置或已有文字。");
+        int editorWidth = snapshot!.Editor().Width;
         var target = new Point(region.Left + region.Width / 3, region.Top + region.Height / 2);
         var screen = new Point(target.X + window.X, target.Y + window.Y);
+        progress("已确认空白视频输入框，正在核对输入焦点。");
         await Click(target, region);
         await Task.Delay(170, token);
         CheckPointer(screen);
@@ -120,14 +122,18 @@ internal sealed partial class JimengCanvas
             throw new InvalidOperationException("焦点已切换，未粘贴。");
         Chord(0x56);
         await OwnInput();
-        await Task.Delay(280, token);
+        // A slow render must not cause another Ctrl+V. Wait for bright body
+        // text, not merely for the placeholder OCR to stop matching.
+        progress("已发送粘贴，等待提示词正文显示。");
+        await WaitStable(frame =>
+        {
+            Rectangle input;
+            try { input = frame.Editor(); } catch (PanelUnavailableException) { return null; }
+            if (Math.Abs(input.Width - editorWidth) > 4)
+                throw new InvalidOperationException("粘贴后输入框宽度改变，已暂停。");
+            return frame.HasVideoText(input) ? input : null;
+        }, Group.PanelTimeoutMs, "未确认粘贴，已保留当前节点，请检查剪贴板和输入框。");
         CheckPointer(screen);
-        var pasted = Recognition.Capture(window);
-        var input = pasted.Editor();
-        // Exclude the plus button and the toolbar. Count only new bright pixels in the body.
-        var body = Rectangle.FromLTRB(input.Left + 8, input.Top + input.Width * 9 / 100, input.Right - 12, input.Bottom - input.Width / 50);
-        if (!pasted.HasInk(body, 10) || pasted.EmptyVideoEditor(Read) != null)
-            throw new InvalidOperationException("未确认粘贴，已保留当前节点，请检查剪贴板和输入框。");
         if (!Automation.Compare(focused, AutomationElement.FocusedElement))
             throw new InvalidOperationException("粘贴后焦点已切换，已停止。");
         Chord(0x24); // Ctrl+Home moves the caret into the first line, without submitting.

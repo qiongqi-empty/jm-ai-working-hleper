@@ -264,13 +264,13 @@ public sealed partial class Frame(int width, int height, byte[] gray)
         return left >= right ? Rectangle.Empty : Rectangle.FromLTRB(left, top, right, bottom);
     }
 
-    public bool HasInk(Rectangle region, int minimum = 5)
+    public bool HasInk(Rectangle region, int minimum = 5, byte threshold = 139)
     {
         int count = 0;
         if (!Area.Contains(region)) return false;
         for (int y = region.Top; y < region.Bottom; y++)
             for (int x = region.Left; x < region.Right; x++)
-                if (gray[y * width + x] > 138 && ++count >= minimum) return true;
+                if (gray[y * width + x] >= threshold && ++count >= minimum) return true;
         return false;
     }
 
