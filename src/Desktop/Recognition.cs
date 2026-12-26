@@ -51,10 +51,7 @@ internal static class Recognition
         var pixels = new byte[data.Stride * data.Height];
         Marshal.Copy(data.Scan0, pixels, 0, pixels.Length);
         image.UnlockBits(data);
-        var gray = new byte[region.Width * region.Height];
-        for (int i = 0; i < gray.Length; i++)
-            gray[i] = (byte)((pixels[i * 4] + 2 * pixels[i * 4 + 1] + pixels[i * 4 + 2]) / 4);
-        return new(region.Width, region.Height, gray);
+        return Frame.FromBgra(region.Width, region.Height, pixels);
     }
 
     // Snap the insertion point to the end of the name, before the full-width
@@ -239,7 +236,7 @@ internal static class Recognition
     }
 
     internal static Task<Candidate[]> Labels(Frame frame, Popup popup, Point origin, string target,
-        PromptGlyphs? prompt, Action<string> warning, CancellationToken token, BoundGlyphs? binding = null)
+        PromptGlyphs? prompt, Action<string> warning, CancellationToken token, BoundGlyphs? binding = null, bool allowSingleOption = false)
     {
         string? BrowserName(Rectangle row, Point point)
         {
@@ -258,6 +255,10 @@ internal static class Recognition
                     string hint = info.HelpText;
                     if (!string.IsNullOrWhiteSpace(name) && hint != null && hint.Length > name.Length &&
                         hint.StartsWith(name.TrimEnd('…', '.'), StringComparison.Ordinal)) return hint;
+                    // Chromium can expose only a highlighted substring as the leaf text.
+                    // Keep looking for the full row when that leaf omits visible glyphs.
+                    if (info.ControlType == ControlType.Text &&
+                        bounds.Width + row.Height * .3 < frame.InkBounds(row).Width) continue;
                     if (!string.IsNullOrWhiteSpace(name)) return name;
                 }
             }
@@ -285,6 +286,6 @@ internal static class Recognition
         }
 
         return PopupReader.Read(frame, popup, target, row => ReadLocal(frame, row, warning), Alternative, token, BrowserName, prompt,
-            (row, padding) => ReadLocal(frame, row, warning, padding), binding);
+            (row, padding) => ReadLocal(frame, row, warning, padding), binding, allowSingleOption);
     }
 }

@@ -207,7 +207,8 @@ public partial class MainWindow : Window
                     await Task.Delay(50, source.Token);
                 if (Native.GetForegroundWindow() != original) throw new OperationCanceledException();
                 void Report(string msg) => Dispatcher.BeginInvoke(() => Log(msg));
-                var canvas = started = new JimengCanvas(source.Token, Report, expected != null);
+                var canvas = started = new JimengCanvas(source.Token, Report, expected != null)
+                    { AllowSingleOption = entry.IsReference && entry.AllowSingleOption };
                 if (expected != null && (expected.Window != original || expected.Url != canvas.Url))
                     throw new OperationCanceledException();
                 runner = new Runner(entry.Definition, canvas, Report, source.Token, expected, entry.PopupTimeoutSeconds, bindings: bindings);

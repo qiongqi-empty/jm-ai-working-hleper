@@ -10,6 +10,7 @@ internal sealed partial class JimengCanvas : IEpisodeCanvas
     private readonly Browser.Page page;
     private readonly List<int> unreadable = [];
     public IReadOnlyList<int> Unreadable => unreadable;
+    internal bool AllowSingleOption { get; set; }
     internal bool Clicked { get; private set; }
     internal string Url => page.Url;
     private uint? idleSince;
@@ -147,7 +148,7 @@ internal sealed partial class JimengCanvas : IEpisodeCanvas
             }
             locationIssue = null;
             snapshot = after;
-            return await Recognition.Labels(after, popup, window.Location, item.PopupName, prompt, WarnOnce, token, binding);
+            return await Recognition.Labels(after, popup, window.Location, item.PopupName, prompt, WarnOnce, token, binding, AllowSingleOption);
         }, token, timeoutSeconds: timeoutSeconds);
         if (result.Candidates.Length == 0 && popup == null)
         {
@@ -170,7 +171,7 @@ internal sealed partial class JimengCanvas : IEpisodeCanvas
         {
             Guard();
             var now = Recognition.Capture(window);
-            if (CurrentMenu(now)?.Bounds == popup.Bounds &&
+            if (CurrentMenu(now) is { } visible && visible.Bounds == popup.Bounds && visible.Rows.SequenceEqual(popup.Rows) &&
                 popup.Rows.All(r => snapshot!.Stable(now, r))) break;
             if (attempt == 4) return false;
             await Task.Delay(100, token);

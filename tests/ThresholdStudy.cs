@@ -26,7 +26,7 @@ static class ThresholdStudy
     public static async Task Run()
     {
         using var reader = new LocalOcr();
-        int clearMisses = 0;
+        int clearMisses = 0, looseHits = 0, looseOther = 0;
         var results = new List<(bool Original, bool Exact, double Confidence, double Similarity, bool Selected)>();
         static GZipStream Open(string name) => new(File.OpenRead(Path.Combine(
             AppContext.BaseDirectory, "fixtures", name + ".gray.gz")), CompressionMode.Decompress);
@@ -38,6 +38,14 @@ static class ThresholdStudy
             var popup = new Popup(new(0, 0, (int)Math.Round(font * 240 / 14.0), 88), [frame.Area]);
             var rows = await PopupReader.Read(frame, popup, name, _ => read,
                 (_, _) => Task.FromResult<string?>(null), default, reread: (r, pad) => reader.Read(frame, r, pad));
+            var loose = await PopupReader.Read(frame, popup, name, _ => read,
+                (_, _) => Task.FromResult<string?>(null), default, reread: (r, pad) => reader.Read(frame, r, pad),
+                allowSingleOption: true);
+            if (PopupSearch.Choice(name, loose, out _) == 0)
+            {
+                if (original) looseHits++;
+                else looseOther++;
+            }
             bool selected = PopupSearch.Choice(name, rows, out _) == 0;
             if (original != selected)
             {
@@ -67,6 +75,9 @@ static class ThresholdStudy
             Console.WriteLine($"similarity {cutoff:F2},{similar.Count(r => r.Original)},{similar.Count(r => !r.Original)}");
         }
         Console.WriteLine($"single row,{results.Count(r => r.Selected && r.Original)},{results.Count(r => r.Selected && !r.Original)}");
+        Console.WriteLine($"loose single row without title or glyph reference,{looseHits},{looseOther}");
+        if (looseHits < results.Count(r => r.Selected && r.Original))
+            throw new Exception("Relaxed matching lost strict originals");
         if (results.Count != 672 || results.Count(r => r.Original) != 240 || results.Any(r => r.Selected && !r.Original))
             throw new Exception("Unexpected sample count or incorrect single-row selection");
         if (clearMisses > 0 || results.Count(r => r.Selected && r.Original) < 222)

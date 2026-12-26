@@ -17,7 +17,9 @@ public static class PopupSearch
     {
         string names = string.Join("、", rows.Take(6).Select(c => c.Name.Length == 0 ?
             (c.Uncertain ? "未读清" : "较长项") : c.Name.Length <= 24 ? c.Name : c.Name[..24] + "…"));
-        return $"候选 {rows.Length} 行，读出 {rows.Count(c => c.Name.Length != 0)} 行（{names}）。";
+        string retry = rows.FirstOrDefault(r => r.Review?.Match == OptionMatch.Inconclusive)?.Review is { } review
+            ? $"未确认行三次识别（{review.Description}）。" : "";
+        return $"候选 {rows.Length} 行，读出 {rows.Count(c => c.Name.Length != 0)} 行（{names}）。{retry}";
     }
 
     public static int Choice(string name, Candidate[] rows, out bool uncertain)
@@ -26,6 +28,8 @@ public static class PopupSearch
         // Width can exclude an exact match but not another 4K export.
         uncertain = rows.Any(c => c.Uncertain) ||
             (index >= 0 && rows[index].Name != name && rows.Any(c => c.Name.Length == 0));
+        if (rows.Length != 1 && rows.Any(c => c.Review?.Match == OptionMatch.Sole))
+            uncertain = true;
         if (index >= 0 && References.SeparatorVariant(name, rows[index].Name))
         {
             // Another truncated row can hide the literal name. A visible
@@ -75,6 +79,7 @@ public static class PopupSearch
         long unchangedSince = 0;
         Candidate[]? previousRows = null;
         string reason = "未检测到素材弹窗";
+        bool sawMultiple = false;
         while (true)
         {
             token.ThrowIfCancellationRequested();
@@ -84,7 +89,13 @@ public static class PopupSearch
             Candidate? current = null;
             if (rows is { Length: > 0 })
             {
+                sawMultiple |= rows.Length > 1;
                 int index = Choice(name, rows, out bool uncertain);
+                if (sawMultiple && rows is [{ Review.Match: OptionMatch.Sole or OptionMatch.OneEdit }])
+                {
+                    index = -1;
+                    uncertain = true;
+                }
                 if (index >= 0)
                 {
                     current = rows[index];
@@ -96,7 +107,8 @@ public static class PopupSearch
                         if (previous != current || previousRows == null || !previousRows.SequenceEqual(rows))
                             unchangedSince = elapsed;
                         else if (timeoutMs >= 2000 && elapsed >= 2000 && elapsed - unchangedSince >= RecognitionPolicy.Current.StableMs &&
-                            (remaining <= 0 || (!current.Nearest && !References.SeparatorVariant(name, current.Name)))) return new(rows);
+                            (remaining <= 0 || (!current.Nearest && current.Review?.Match is not (OptionMatch.OneEdit or OptionMatch.Sole) &&
+                                !References.SeparatorVariant(name, current.Name)))) return new(rows);
                     }
                     else if (remaining <= 0 || previous == current) return new(rows);
                 }

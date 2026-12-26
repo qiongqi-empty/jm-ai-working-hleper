@@ -355,6 +355,7 @@ public partial class MainWindow
             await Task.Run(async () =>
             {
                 var canvas = activeCanvas = await JimengCanvas.AwaitCanvas(source.Token, Report);
+                canvas.AllowSingleOption = entry.AllowSingleOption;
                 await new EpisodeRun(entry.Definition, entry.PopupTimeoutSeconds, offset, bindings).Run(batch, canvas, Report, Complete, source.Token);
             });
             finished = true;

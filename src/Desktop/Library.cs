@@ -7,6 +7,7 @@ namespace Assistant;
 
 public record Entry(Workflow Definition, string Key, bool Enabled, bool Automatic, bool Continuous = false, string ToggleKey = "Ctrl+F9")
 {
+    public bool AllowSingleOption { get; init; } = true;
     public bool PackManaged { get; init; }
     // Keep v1 imports on their original timeout. Old settings lack this field.
     public int PopupTimeoutSeconds

@@ -109,7 +109,7 @@ $null = Wait-ForResult 'manual binding persisted and original prompt intact' {
 $settings = Join-Path $env:LOCALAPPDATA 'AIWorkAssistant\Data\workflows.json'
 $null = Wait-ForResult 'default popup timeout 3 seconds, saved 7 seconds without changing hotkeys' {
     $reference = Get-Content $settings -Raw | ConvertFrom-Json | Where-Object { $_.definition.id -eq 'jimeng.reference' }
-    $reference.popupTimeoutSeconds -eq 7 -and $reference.key -eq 'F9' -and $reference.toggleKey -eq 'Ctrl+F9'
+    $reference.allowSingleOption -eq $false -and $reference.popupTimeoutSeconds -eq 7 -and $reference.key -eq 'F9' -and $reference.toggleKey -eq 'Ctrl+F9'
 }
 $bundled = @(Get-Content $settings -Raw | ConvertFrom-Json | Where-Object { $_.packManaged } | ForEach-Object { $_.definition.id })
 if ('jimeng.reference' -notin $bundled -or 'jimeng.check' -notin $bundled) { throw 'Missing bundled workflows.' }
