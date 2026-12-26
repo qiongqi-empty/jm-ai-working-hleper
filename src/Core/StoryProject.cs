@@ -7,7 +7,8 @@ namespace Assistant.Core;
 
 public sealed record Shot(int Episode, int Number, string Title, string Prompt, string Source)
 {
-    [JsonIgnore] public string ProgressKey => $"{Source}::{Key}";
+    public int Occurrence { get; init; }
+    [JsonIgnore] public string ProgressKey => Occurrence == 0 ? $"{Source}::{Key}" : $"{Source}::{Key}#{Occurrence}";
     [JsonIgnore] public string Key => $"{Episode}-{Number}";
     [JsonIgnore] public string Label => $"第 {Number:00} 段  {Title}";
     // Prompt is the imported text block or its edited body. Keep order and duplicates for execution.
@@ -28,7 +29,7 @@ public sealed record AssetMatch(string Name, string[] Paths, string? ManualPath 
     public override string ToString() => ManualPath ?? (Paths.Length > 0 ? string.Join("\n", Paths) : Detail);
 }
 
-public sealed class StoryProject
+public sealed class StoryProject : IJsonOnDeserialized
 {
     public bool TextBlocksOnly { get; init; }
     public List<Shot> Shots { get; init; } = [];
@@ -58,7 +59,35 @@ public sealed class StoryProject
         .SelectMany(shot => shot.ReferenceNames(ignore))
         .Distinct(StringComparer.Ordinal).Select(Match).ToArray();
 
+    // Old projects used one key for every duplicate in a file. Its completion
+    // cannot be assigned to a particular paragraph, so require a fresh review.
+    void IJsonOnDeserialized.OnDeserialized() => SeparateDuplicates(true);
+
+    private void SeparateDuplicates(bool restored = false)
+    {
+        foreach (var group in Shots.Select((shot, index) => (shot, index))
+            .GroupBy(x => (x.shot.Source, x.shot.Key)).Where(g => g.Count() > 1))
+        {
+            if (group.All(x => x.shot.Occurrence > 0) && group.Select(x => x.shot.Occurrence).Distinct().Count() == group.Count())
+                continue;
+            int order = 0;
+            foreach (var (shot, index) in group)
+            {
+                Done.Remove(shot.ProgressKey);
+                Shots[index] = shot with { Occurrence = ++order };
+            }
+            Warnings.Add($"{group.Key.Source} 集段 {group.Key.Key} 在文件内重复，请修正段号再导入。" +
+                (restored ? "旧进度无法区分，请重新核对。" : ""));
+        }
+    }
+
     public void Parse(string source, string text)
+    {
+        ParseBody(source, text);
+        SeparateDuplicates();
+    }
+
+    private void ParseBody(string source, string text)
     {
         int episode = Number(Episode.Match(Path.GetFileNameWithoutExtension(source)));
         if (episode == 0) episode = 1;
@@ -163,7 +192,7 @@ public sealed class StoryProject
             }
             data.Position = 0;
             using var reader = new StreamReader(data, new UTF8Encoding(false, true), true);
-            try { project.Parse(name, reader.ReadToEnd()); }
+            try { project.ParseBody(name, reader.ReadToEnd()); }
             catch (DecoderFallbackException) { project.Warnings.Add($"{name} 编码无法读取，请转换为 UTF-8。"); }
         }
         if (Directory.Exists(path))
@@ -180,8 +209,9 @@ public sealed class StoryProject
                     Add(item.Key, () => item.OpenEntryStream());
         }
         if (project.Shots.Count == 0) throw new InvalidDataException("没有可读的提示词。请检查「段 01」或「第1段」标题，以及段内以 ```text 开始、以 ``` 结束的独立行。");
-        project.Shots.Sort((a, b) => (a.Episode, a.Number).CompareTo((b.Episode, b.Number)));
-        foreach (var group in project.Shots.GroupBy(s => s.Key).Where(g => g.Count() > 1))
+        project.SeparateDuplicates();
+        project.Shots.Sort((a, b) => (a.Episode, a.Number, a.Occurrence).CompareTo((b.Episode, b.Number, b.Occurrence)));
+        foreach (var group in project.Shots.GroupBy(s => s.Key).Where(g => g.Select(s => s.Source).Distinct().Skip(1).Any()))
             project.Warnings.Add($"集段 {group.Key} 重复，请按文件选择版本。");
         return project;
     }

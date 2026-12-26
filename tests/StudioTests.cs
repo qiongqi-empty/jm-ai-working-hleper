@@ -235,25 +235,34 @@ static class StudioTests
         using var client = new HubClient(server);
         using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(15));
         int events = 0;
+        bool verified = false;
+        string missing = "订阅或后续同步通知";
         try
         {
             await client.Subscribe(async () =>
             {
                 var state = await client.Sync(stop.Token);
                 if (++events == 1) { Console.WriteLine("Subscribed"); return; }
+                missing = string.Join("、", new[] { state.News.Length == 0 ? "公告" : null,
+                    state.Release == null ? "软件" : null, state.Patch == null ? "工作流" : null }.OfType<string>());
                 if (state.News.Length == 0 || state.Release == null || state.Patch == null) return;
+                missing = "工作流下载和解析";
                 using var data = new MemoryStream();
                 await client.Download(state.Patch, true, data, stop.Token);
                 var pack = WorkflowPack.Parse(Encoding.UTF8.GetString(data.ToArray()));
                 if (pack.Build != state.Patch.Build || pack.Version != state.Patch.Version) throw new InvalidDataException();
+                missing = "软件下载和校验";
                 using var application = new MemoryStream();
                 await client.Download(state.Release, false, application, stop.Token);
+                missing = "错误摘要拒绝检查";
                 try { await client.Download(state.Release with { Sha256 = new string('0', 64) }, false, Stream.Null, stop.Token); throw new Exception("hash"); }
                 catch (InvalidDataException) { }
+                stop.Token.ThrowIfCancellationRequested();
+                verified = true;
                 Console.WriteLine("Hub OK"); stop.Cancel();
             }, stop.Token);
         }
         catch (OperationCanceledException) when (stop.IsCancellationRequested) { }
-        if (events < 2) throw new Exception("no sync push");
+        if (!verified) throw new InvalidDataException("后台联调未完成，缺少或未验证 " + missing);
     }
 }

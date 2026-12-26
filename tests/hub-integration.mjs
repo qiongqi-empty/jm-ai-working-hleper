@@ -13,7 +13,7 @@ const child = spawn(process.execPath, ['launcher.mjs'], {
   cwd: resolve(process.argv[2]), stdio: ['ignore','pipe','inherit'],
   env: {...process.env, HOST:'127.0.0.1', PORT:'0', HUB_DATA:dir, HUB_PASSWORD:password, HUB_SECURE:'0'}
 })
-const timer = setTimeout(() => child.kill(), 30000)
+const timer = setTimeout(() => child.kill(), 45000)
 let app
 try {
   const [line] = await once(createInterface({input:child.stdout}),'line')
@@ -33,6 +33,16 @@ try {
   await post('/api/login',{password})
   await post('/api/projects',spec)
   const route='/api/admin/'+spec.id+'/'
+  const incomplete=spawn('dotnet',['tests/bin/Release/net10.0/Tests.dll','--hub',base])
+  app=incomplete
+  const failed=once(incomplete,'exit')
+  let error=''
+  incomplete.stderr.on('data',chunk=>{error+=chunk})
+  assert.equal((await createInterface({input:incomplete.stdout})[Symbol.asyncIterator]().next()).value,'Subscribed')
+  await post(route+'news',{title:'只发公告',content:'没有文件'})
+  assert.equal((await failed)[0],1)
+  assert.match(error,/软件、工作流/)
+  console.log('PASS: news without downloads fails the integration check')
   app=spawn('dotnet',['tests/bin/Release/net10.0/Tests.dll','--hub',base],{stdio:['ignore','pipe','inherit']})
   const results = createInterface({input:app.stdout})[Symbol.asyncIterator]()
   const exit = once(app,'exit')

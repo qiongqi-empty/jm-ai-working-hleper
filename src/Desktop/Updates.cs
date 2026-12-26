@@ -11,7 +11,8 @@ public partial class MainWindow
     private readonly HubClient hub = new();
     private readonly CancellationTokenSource lifetime = new();
     private HubState? feed;
-    private bool syncing, updating;
+    private readonly HubRefresh refresh = new();
+    private bool updating;
     private long seenNews;
     private int localBuild => WorkflowPack.Active.Build;
     private async Task WatchHub()
@@ -20,7 +21,11 @@ public partial class MainWindow
         await RefreshHub();
         while (!token.IsCancellationRequested)
         {
-            try { await hub.Subscribe(RefreshHub, token); }
+            try
+            {
+                // Continue reading the stream while the snapshot is in flight.
+                await hub.Subscribe(() => { _ = RefreshHub(); return Task.CompletedTask; }, token);
+            }
             catch (Exception) when (!token.IsCancellationRequested) { /* offline: keep the local pack */ }
             catch (Exception) when (token.IsCancellationRequested) { return; }
             try { await Task.Delay(TimeSpan.FromMinutes(2), token); }
@@ -29,28 +34,20 @@ public partial class MainWindow
         }
     }
 
-    private async Task RefreshHub()
+    private Task RefreshHub() => refresh.Request(hub.Sync, ApplySnapshot, ex =>
+        SyncStatus.Text = ex is InvalidDataException ? ex.Message : "暂时无法连接后台，已保留本机版本。", lifetime.Token);
+
+    private void ApplySnapshot(HubState snapshot)
     {
-        if (syncing || lifetime.IsCancellationRequested) return;
-        syncing = true;
-        try
-        {
-            var snapshot = await hub.Sync(lifetime.Token);
-            var latest = snapshot.News.MaxBy(n => n.Id);
-            if (latest != null && latest.Id > (feed?.News.MaxBy(n => n.Id)?.Id ?? 0)) Log("公告 · " + latest.Title);
-            if (snapshot.Patch?.Build > localBuild && snapshot.Patch.Build != feed?.Patch?.Build)
-                Log($"收到工作流 v{snapshot.Patch.Version}，可直接在「公告与更新」应用。");
-            if (snapshot.Release?.Build > WorkflowPack.AppBuild && snapshot.Release.Build != feed?.Release?.Build)
-                Log($"软件 v{snapshot.Release.Version} 已发布，前往「公告与更新」下载。");
-            feed = snapshot;
-            SyncStatus.Text = $"已同步   {DateTime.Now:HH:mm:ss}";
-            RenderHub();
-        }
-        catch (Exception ex)
-        {
-            SyncStatus.Text = ex is InvalidDataException ? ex.Message : "暂时无法连接后台，已保留本机版本。";
-        }
-        finally { syncing = false; }
+        var latest = snapshot.News.MaxBy(n => n.Id);
+        if (latest != null && latest.Id > (feed?.News.MaxBy(n => n.Id)?.Id ?? 0)) Log("公告 · " + latest.Title);
+        if (snapshot.Patch?.Build > localBuild && snapshot.Patch.Build != feed?.Patch?.Build)
+            Log($"收到工作流 v{snapshot.Patch.Version}，可直接在「公告与更新」应用。");
+        if (snapshot.Release?.Build > WorkflowPack.AppBuild && snapshot.Release.Build != feed?.Release?.Build)
+            Log($"软件 v{snapshot.Release.Version} 已发布，前往「公告与更新」下载。");
+        feed = snapshot;
+        SyncStatus.Text = $"已同步   {DateTime.Now:HH:mm:ss}";
+        RenderHub();
     }
 
     private void RenderHub()

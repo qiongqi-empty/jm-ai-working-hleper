@@ -276,7 +276,7 @@ public partial class MainWindow
             $"{items.Length} 个引用名 · 点击素材可绑定图片，本项目同名引用共用。";
         int missing = byName.Values.Count(m => !m.Resolved);
         bool duplicate = episode.GroupBy(s => s.Number).Any(g => g.Count() > 1);
-        EpisodeSummary.Text = duplicate ? "段号重复，请在导入页选择一个文件版本。" :
+        EpisodeSummary.Text = episode.Any(s => s.Occurrence > 0) ? "同一文件内段号重复，请修正后重新导入。" : duplicate ? "段号重复，请在导入页选择一个文件版本。" :
             $"共 {episode.Length} 段    已完成 {episode.Count(s => project.Done.Contains(s.ProgressKey))} 段    待核对 {missing} 项";
         RunEpisode.IsEnabled = currentShot != null && !duplicate;
     }
@@ -346,7 +346,11 @@ public partial class MainWindow
             void Complete(Shot shot) => Dispatcher.Invoke(() =>
             {
                 project.Done.Add(shot.ProgressKey);
-                if (!SaveProject()) throw new IOException("无法记录完成进度，已停止。");
+                if (!SaveProject())
+                {
+                    project.Done.Remove(shot.ProgressKey);
+                    throw new IOException("无法记录完成进度，已停止。");
+                }
                 ShowEpisode(null);
                 Log($"第 {shot.Number} 段已完成。");
             });
